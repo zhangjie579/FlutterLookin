@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.pickview.android.native</string>
+<key>CFBundleName</key><string>FlutterLookin</string>
+<key>CFBundleDisplayName</key><string>FlutterLookin</string>
+<key>CFBundleExecutable</key><string>FlutterLookin</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleShortVersionString</key><string>0.4.5</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>LSMinimumSystemVersion</key><string>13.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSLocalNetworkUsageDescription</key><string>发现并连接本地 iOS Flutter Debug 会话。</string>
+<key>NSBonjourServices</key><array><string>_dartVmService._tcp</string></array>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+</dict></plist>

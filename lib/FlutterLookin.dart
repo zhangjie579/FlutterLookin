@@ -1,0 +1,150 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:developer' as developer;
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'src/server.dart';
+import 'src/snapshot.dart';
+
+/// Read-only inspector for Android and iOS Flutter views.
+abstract final class FlutterLookin {
+  /// Limit captures to the last onstage child of the frontmost matching
+  /// widget. Set to null for the whole onstage hierarchy.
+  static String? flutterRootNodeWidgetName;
+  static Future<HttpServer>? _server;
+  static bool _registered = false;
+  static GlobalKey? _screenshotKey;
+  static const _channel = MethodChannel('dev.pickview/coordinator');
+
+  /// Called by Flutter's generated Dart plugin registrant in each engine.
+  /// Pass [enabled] explicitly to opt in outside Debug builds.
+  /// In Profile, pass the [screenshotKey] of a root [RepaintBoundary].
+  static void registerWith({
+    bool enabled = kDebugMode,
+    GlobalKey? screenshotKey,
+  }) {
+    if (!enabled ||
+        !(Platform.isAndroid || Platform.isIOS) ||
+        ui.RootIsolateToken.instance == null)
+      return;
+    if (screenshotKey != null) _screenshotKey = screenshotKey;
+    if (_registered) return;
+    _registered = true;
+    // Flutter invokes the registrant before main. Wait for the host to
+    // initialize its binding without forcing a particular binding or Zone.
+    // The Android coordinator is packaged only in Debug builds. Flutter's
+    // debugBindingType() is also always null when assertions are disabled.
+    if (Platform.isAndroid && kDebugMode) Timer.run(_attach);
+    developer.registerExtension('ext.pickview.snapshot', (
+      method,
+      params,
+    ) async {
+      try {
+        return developer.ServiceExtensionResponse.result(
+          jsonEncode(await _dartOnly(null)),
+        );
+      } catch (e) {
+        return developer.ServiceExtensionResponse.error(
+          developer.ServiceExtensionResponse.extensionError,
+          e.toString(),
+        );
+      }
+    });
+
+    developer.registerExtension('ext.pickview.layout', (method, params) async {
+      try {
+        return developer.ServiceExtensionResponse.result(
+          jsonEncode(await _layout()),
+        );
+      } catch (e) {
+        return developer.ServiceExtensionResponse.error(
+          developer.ServiceExtensionResponse.extensionError,
+          e.toString(),
+        );
+      }
+    });
+  }
+
+  static void _attach() {
+    if (BindingBase.debugBindingType() == null) {
+      Timer(const Duration(milliseconds: 250), _attach);
+      return;
+    }
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'layout') throw MissingPluginException();
+      return jsonEncode(await _layout());
+    });
+  }
+
+  static Future<Map<String, Object?>> _layout() async {
+    await WidgetsBinding.instance.endOfFrame.timeout(
+      const Duration(seconds: 4),
+    );
+    return capture(
+      includeImage: false,
+      includeLayers: true,
+      rootName: flutterRootNodeWidgetName,
+    );
+  }
+
+  static Future<Map<String, Object?>> _snapshot(String? engine) async {
+    try {
+      final data = await _channel.invokeMethod<String>('snapshot', engine);
+      return jsonDecode(data!) as Map<String, Object?>;
+    } on MissingPluginException {
+      return _dartOnly(engine);
+    }
+  }
+
+  static Future<Map<String, Object?>> _dartOnly(String? engine) async {
+    await waitForSnapshotFrame();
+    return capture(
+      includeLayers: true,
+      rootName: flutterRootNodeWidgetName,
+      screenshotBoundary: _screenshotKey?.currentContext?.findRenderObject(),
+    );
+  }
+
+  /// Optional legacy Dart HTTP endpoint. One endpoint can inspect all
+  /// foreground engines through the Android coordinator.
+  /// Pass [enabled] explicitly to opt in outside Debug builds.
+  /// In Profile, pass the [screenshotKey] of a root [RepaintBoundary].
+  static Future<void> start({
+    int port = 47175,
+    bool dartOnly = false,
+    bool enabled = kDebugMode,
+    GlobalKey? screenshotKey,
+  }) async {
+    if (!enabled || !(Platform.isAndroid || Platform.isIOS) || _server != null)
+      return;
+    registerWith(enabled: enabled, screenshotKey: screenshotKey);
+    final pending = _server = serve(
+      port,
+      Platform.isIOS || dartOnly || kProfileMode ? _dartOnly : _snapshot,
+    );
+    try {
+      final server = await pending;
+      debugPrint(
+        Platform.isIOS
+            ? 'PickView • iOS USB: iproxy ${server.port}:${server.port}'
+            : 'PickView • adb forward tcp:${server.port} tcp:${server.port}',
+      );
+    } catch (error) {
+      if (identical(_server, pending)) _server = null;
+      debugPrint('PickView 端口不可用，其他引擎已启动时可共用已有入口。$error');
+    }
+  }
+
+  static Future<void> stop() async {
+    final pending = _server;
+    if (pending == null) return;
+    try {
+      await (await pending).close(force: true);
+    } finally {
+      _server = null;
+    }
+  }
+}
