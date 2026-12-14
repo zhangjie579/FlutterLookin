@@ -94,7 +94,6 @@ final class Stage: NSView {
   private var pendingPick: Timer?
   private var commandTarget: Int?
   private var commandChild: Int?
-  private var openedRegion = false
   private var lastCandidates = [Int]()
   private var active: Int?, hover: Int?, pinned: Int?
   private var spacing = 0.0, zoom = 0.0, spatial = false, borders = false
@@ -695,7 +694,6 @@ final class Stage: NSView {
     if event.buttonNumber != 0 || !event.clickCount.isMultiple(of: 2) {
       commandTarget = nil
       commandChild = nil
-      openedRegion = false
     }
     window?.makeFirstResponder(self)
     dragStart = point(event)
@@ -740,9 +738,9 @@ final class Stage: NSView {
   }
 
   // Keep the first hit while distinguishing a Command pick from a double-click.
-  private func deferPick(_ id: Int, target: Int, region: Bool = false) {
+  private func deferPick(_ id: Int, target: Int, child: Int? = nil) {
     commandTarget = target
-    commandChild = region ? id : nil
+    commandChild = child
     pendingPick = Timer.scheduledTimer(
       withTimeInterval: NSEvent.doubleClickInterval, repeats: false
     ) { [weak self] _ in
@@ -752,7 +750,7 @@ final class Stage: NSView {
       self.commandChild = nil
       guard m.snapshot === self.snapshot, !m.measure, m.displayedFolded == self.folded,
         m.selected == self.active else { return }
-      if region { m.revealRegion(id, in: target) } else { m.choose(id, fromStage: true) }
+      m.choose(id, fromStage: true)
     }
   }
 
@@ -768,7 +766,6 @@ final class Stage: NSView {
       let child = commandChild
       commandTarget = nil
       commandChild = nil
-      openedRegion = false
       guard let target else { return }
       if folded.contains(target) {
         m.revealRegion(child ?? descendant(at: location, in: target, model: m) ?? target, in: target)
@@ -777,30 +774,16 @@ final class Stage: NSView {
       }
       return
     }
-    if double && openedRegion {
-      openedRegion = false
-      return
-    }
     // Resolve the pointer in the frontmost group's own coordinates. Never
     // drill into a collapsed plane behind an already visible foreground hit.
     if let group = choices.first, folded.contains(group), branches.contains(group) {
-      let child = descendant(at: location, in: group, model: m)
       if double && !m.doubleFocus {
         // In padding, expose the group's direct children but no deeper branches.
-        m.revealRegion(child ?? group, in: group)
+        m.revealRegion(descendant(at: location, in: group, model: m) ?? group, in: group)
         return
       }
-      if let child, command {
-        if m.measure {
-          m.choose(child, fromStage: true)
-        } else {
-          deferPick(child, target: group, region: true)
-        }
-        return
-      }
-      if let child, !m.measure && !m.doubleFocus {
-        m.revealRegion(child, in: group)
-        openedRegion = true
+      if command && !m.measure {
+        deferPick(group, target: group, child: descendant(at: location, in: group, model: m))
         return
       }
     }

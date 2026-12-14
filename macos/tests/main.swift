@@ -106,7 +106,7 @@ m.hidden.remove(11)
 step()
 stageClick(1, at: groupCenter)
 RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
-precondition(m.selected == 119 && m.rows.last?.id == 119)
+precondition(m.selected == 4 && m.rows.map(\.id) == [2, 3, 4] && m.folded == [4, 10])
 m.folded = [4, 10]
 m.choose(4)
 m.doubleFocus = false
@@ -346,16 +346,21 @@ for spatial in [false, true] {
   step()
   let middle = canvas.projectedCenter(0)!
   stageClick(1, at: middle, command: false)
-  precondition(m.selected == 8)
+  precondition(m.selected == 0 && m.folded == [0] && m.rows.map(\.id) == [0])
+  checkStationaryFold()
   stageClick(2, at: middle, command: false)
   checkStationaryFold(opening: spatial)
   precondition(m.selected == 8 && m.rows.map(\.id) == [0, 1, 6, 7, 8, 9, 11])
   precondition(m.folded == [1, 9, 11])
   precondition(canvas.projectedCenter(8) != nil && canvas.projectedCenter(3) == nil)
   precondition(canvas.projectedCenter(13) == nil && canvas.projectedCenter(10) == nil)
-  stageClick(1, at: canvas.projectedCenter(11)!, command: false)
+  let cardCenter = canvas.projectedCenter(11)!
+  stageClick(1, at: cardCenter, command: false)
+  precondition(m.selected == 11 && m.folded == [1, 9, 11])
+  stageClick(2, at: cardCenter, command: false)
   precondition(m.selected == 13 && m.folded == [1, 9, 14] && m.rows.contains { $0.id == 8 })
 }
+print("PASS: single-click selects the visible group and double-click opens only the hit path")
 m.folded = [0, 1, 11]
 m.choose(0)
 step()
