@@ -189,10 +189,11 @@ private struct Tree: View {
         } label: {
           Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(
             .system(size: 10, weight: .bold)
-          ).frame(width: 14, height: 22)
+          ).frame(width: 24, height: 25)
+            .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(r.expandedForSearch)
       } else {
-        Color.clear.frame(width: 14, height: 20)
+        Color.clear.frame(width: 24, height: 25)
       }
       Group {
         Image(systemName: hidden ? "eye.slash" : n.text.isEmpty ? "square.stack.3d.up" : "textformat")
