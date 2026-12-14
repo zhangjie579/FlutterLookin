@@ -65,19 +65,26 @@ func stageClick(_ count: Int, at point: CGPoint, command: Bool = true) {
   canvas.mouseDown(with: event(.leftMouseDown))
   canvas.mouseUp(with: event(.leftMouseUp))
 }
-func checkStationaryFold() {
+func checkStationaryFold(opening: Bool = false) {
   canvas.update(m)
-  for key in ["fold.transform", "fold.path", "fold.opacity"] {
-    precondition(foldingLayers(key).isEmpty, "Unexpected Command fold animation: \(key)")
+  for key in ["fold.transform", "fold.path"] {
+    precondition(foldingLayers(key).isEmpty, "Unexpected in-place fold animation: \(key)")
+  }
+  let fades = foldingLayers("fold.opacity")
+  if opening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    precondition(!fades.isEmpty && fades.allSatisfy { $0.opacity == 1 })
+  } else {
+    precondition(fades.isEmpty)
   }
 }
+m.doubleFocus = true
 canvas.update(m)
 let groupCenter = canvas.projectedCenter(4)!
 stageClick(1, at: groupCenter)
 canvas.update(m)
 precondition(m.rows.count == 3 && canvas.projectedCenter(4) == groupCenter)
 stageClick(2, at: CGPoint(x: groupCenter.x + 2, y: groupCenter.y))
-checkStationaryFold()
+checkStationaryFold(opening: true)
 RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
 precondition(m.selected == 10 && m.rows.map(\.id) == Array(2...10) && m.folded == [10])
 precondition(canvas.projectedCenter(4) == groupCenter)
@@ -99,15 +106,18 @@ RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval +
 precondition(m.selected == 119 && m.rows.last?.id == 119)
 m.folded = [4, 10]
 m.choose(4)
+m.doubleFocus = false
 step()
-print("PASS: Command double-click restores nested branches, single-click reveals descendant")
+print("PASS: Command double-click folds with the plain double-click action set to focus")
 func foldingLayers(_ key: String) -> [CALayer] {
   (canvas.layer?.sublayers ?? []).filter { $0.animation(forKey: key) != nil }
 }
 if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
   canvas.rotate(172, 0)
+  let anchor = canvas.projectedCenter(4)
   m.doubleClick(4)
   canvas.update(m)
+  precondition(anchor != nil && canvas.projectedCenter(4) == anchor)
   precondition(!foldingLayers("fold.transform").isEmpty)
   for layer in foldingLayers("fold.transform") {
     let motion = layer.animation(forKey: "fold.transform") as! CAKeyframeAnimation
@@ -123,11 +133,22 @@ if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
   }
   m.folded.insert(4)
   canvas.update(m)
+  precondition(canvas.projectedCenter(4) == anchor)
   let departing = foldingLayers("fold.opacity").filter { $0.opacity == 0 }
   precondition(!departing.isEmpty)
   step()
   precondition(departing.allSatisfy { $0.superlayer == nil })
 }
+m.choose(3)
+let disclosureCenter = canvas.projectedCenter(4)!
+for opening in [true, false, true, false] {
+  m.toggleFold(4, inPlace: true)
+  checkStationaryFold(opening: opening)
+  precondition(canvas.projectedCenter(4) == disclosureCenter)
+  precondition(m.folded == (opening ? [10] : [4, 10]) && m.selected == 3)
+}
+print("PASS: repeated disclosure clicks keep the preview in place and preserve selection")
+
 let blank = CGPoint(x: 5, y: 5)
 precondition(canvas.hits(blank).isEmpty)
 func blankEvent(_ type: NSEvent.EventType) -> NSEvent {
@@ -146,6 +167,34 @@ let grips = all.compactMap { $0 as? GripView }.sorted { $0.side > $1.side }
 guard let tree = all.compactMap({ $0 as? TreeScroller }).first, grips.count == 2 else {
   fatalError("missing panes")
 }
+func commandClickTreeRoot() {
+  let point = tree.contentView.convert(CGPoint(x: 65, y: 12), to: nil)
+  for count in 1...2 {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      let modifiers: NSEvent.ModifierFlags = type == .leftMouseDown ? [.command] : []
+      let event = NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: modifiers, timestamp: 0, windowNumber: w.windowNumber,
+        context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
+      precondition(
+        tree.handleCommandClick(event),
+        "Command click \(count) \(type) at \(point) in \(tree.contentView.bounds), " +
+        "window \(String(describing: tree.window?.windowNumber)) event \(event.windowNumber)")
+    }
+    step()
+  }
+}
+m.doubleFocus = true
+m.folded = [0]
+step()
+commandClickTreeRoot()
+precondition(m.folded.isEmpty && m.rows.count == 120 && m.focus == nil)
+commandClickTreeRoot()
+precondition(m.folded == [0] && m.rows.count == 1 && m.focus == nil)
+m.doubleFocus = false
+m.folded = []
+step()
+print("PASS: two Command clicks expand and collapse the actual tree row")
+
 func drag(_ g: GripView, _ amount: CGFloat) {
   let x = g.convert(CGPoint(x: 4, y: 120), to: nil)
   let event: (NSEvent.EventType, CGFloat) -> NSEvent = { t, dx in
@@ -237,6 +286,58 @@ precondition(m.selected == 119 && m.folded == [0] && !m.search.isEmpty)
 m.navigateTree(53)
 precondition(m.rows.map(\.id) == [0] && m.folded == [0])
 print("PASS")
+
+// A branch above the viewport changes row indices without moving the row being read.
+var siblings = obj
+siblings["nodes"] = (0..<45).map { id in
+  ["name": "Sibling_\(id)", "parent": id == 0 ? -1 : (2...7).contains(id) ? 1 : 0,
+   "local": true, "rect": [0, 0, 60, 60]] as JSON
+}
+let siblingFrame = try! Snapshot(JSONSerialization.data(withJSONObject: siblings))
+let siblingModel = Inspector()
+siblingModel.install(siblingFrame, offline: true)
+siblingModel.local = false
+siblingModel.folded = []
+let siblingTree = TreeScroller(frame: NSRect(x: 0, y: 0, width: 260, height: 240))
+func updateSiblingTree() {
+  siblingTree.configure(siblingModel, frame: siblingFrame) { AnyView(Text("Sibling_\($0.id)")) }
+}
+updateSiblingTree()
+siblingTree.contentView.scroll(to: CGPoint(x: 0, y: 15 * 26 + 3))
+siblingTree.reflectScrolledClipView(siblingTree.contentView)
+func topSiblingHost() -> NSView? {
+  let y = siblingTree.contentView.bounds.minY
+  return siblingTree.documentView?.subviews.first { $0.frame.minY == floor(y / 26) * 26 }
+}
+let siblingHost = topSiblingHost()
+precondition(siblingHost != nil)
+for collapsed in [true, false, true, false] {
+  siblingModel.folded = collapsed ? [1] : []
+  updateSiblingTree()
+  precondition(siblingTree.contentView.bounds.minY == (collapsed ? 9 : 15) * 26 + 3)
+  precondition(topSiblingHost() === siblingHost)
+}
+print("PASS: repeated tree folding preserves the top row and its host")
+if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+  siblingTree.contentView.scroll(to: .zero)
+  siblingModel.folded = [1]
+  updateSiblingTree()
+  siblingModel.folded = []
+  updateSiblingTree()
+  let appearing = siblingTree.documentView!.subviews.compactMap { host -> (CGFloat, CAAnimationGroup)? in
+    guard let motion = host.layer?.animation(forKey: "fold.insert") as? CAAnimationGroup else { return nil }
+    return (host.frame.minY, motion)
+  }.sorted { $0.0 < $1.0 }
+  precondition(appearing.map { $0.0 } == (2...7).map { CGFloat($0 * 26) })
+  precondition(appearing.first!.1.duration < appearing.last!.1.duration)
+  precondition(appearing.allSatisfy { row in
+    (row.1.animations as? [CABasicAnimation])?.compactMap(\.keyPath) == ["opacity", "position.x"]
+  })
+  siblingModel.folded = [1]
+  updateSiblingTree()
+  precondition(siblingTree.documentView!.subviews.allSatisfy { $0.layer?.animation(forKey: "fold.insert") == nil })
+}
+
 // Three cards share a collapsed root. Each has its own image and badge group.
 var cards = obj
 var nodes: [JSON] = [
@@ -260,7 +361,7 @@ for (spatial, command) in [(false, false), (true, false), (true, true)] {
   stageClick(1, at: middle, command: command)
   if !command { precondition(m.selected == 8) }
   stageClick(2, at: middle, command: command)
-  checkStationaryFold()
+  checkStationaryFold(opening: spatial)
   precondition(m.selected == 8 && m.rows.map(\.id) == [0, 1, 6, 7, 8, 9, 11])
   precondition(m.folded == [1, 9, 11])
   precondition(canvas.projectedCenter(8) != nil && canvas.projectedCenter(3) == nil)

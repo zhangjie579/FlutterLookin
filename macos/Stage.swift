@@ -150,8 +150,8 @@ final class Stage: NSView {
     let geometry = refresh || spacing != m.spacing || zoom != m.zoom || reset || straighten
     let folding = snapshot === frame && spatial && m.spatial && !reset && !straighten
       && ids == m.visible && hiddenIDs == m.hidden && focus == m.focus && folded != m.displayedFolded
-    let keepCamera = folding && m.inPlaceFoldRevision == m.treeRevision
-    let animateFold = folding && !keepCamera
+    let inPlaceFold = folding && m.inPlaceFoldRevision == m.treeRevision
+    let animateFold = folding
       && planes.count + departingPlanes.count <= Self.animatedPlaneLimit
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let previousPlanes = animateFold ? planes + departingPlanes : []
@@ -208,19 +208,19 @@ final class Stage: NSView {
       folded = m.displayedFolded
       build(frame)
     }
-    // Keep the same scale and depth origin for an in-place fold.
-    if reset || (refresh && !keepCamera) { fitDepth = maxDepth }
+    // Folding changes the depth of the layers, not the preview camera's fit.
+    if reset || (refresh && !folding) { fitDepth = maxDepth }
     if geometry { project(restyle: true) }
     // Full-tree transitions can otherwise send thousands of keyframes and
     // layers to Core Animation in the same event as the tree update.
     if animateFold && previousPlanes.count + planes.count <= Self.animatedPlaneLimit {
-      animateFolding(from: previousPlanes, in: frame)
+      animateFolding(from: previousPlanes, in: frame, inPlace: inPlaceFold)
     }
     if repaint && !geometry { style() }
     CATransaction.commit()
   }
 
-  private func animateFolding(from previous: [Plane], in frame: Snapshot) {
+  private func animateFolding(from previous: [Plane], in frame: Snapshot, inPlace: Bool) {
     func indexed(_ values: [Plane]) -> [Int: Plane] {
       var result = [Int: Plane]()
       for plane in values where plane.id >= 0 && result[plane.id] == nil {
@@ -229,8 +229,6 @@ final class Stage: NSView {
       return result
     }
     let old = indexed(previous)
-    let new = indexed(planes)
-
     func ancestor(of plane: Plane, in candidates: [Int: Plane]) -> Plane? {
       var id = frame.nodes[plane.id].parent
       while id >= 0 {
@@ -247,10 +245,19 @@ final class Stage: NSView {
       let motion = CABasicAnimation(keyPath: key)
       motion.fromValue = from
       motion.toValue = to
-      motion.duration = 0.22
+      motion.duration = inPlace ? 0.30 : 0.22
       motion.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       layer.add(motion, forKey: "fold." + key)
     }
+    if inPlace {
+      for plane in planes where plane.id >= 0 && old[plane.id] == nil {
+        animate(plane.layer, key: "opacity", from: 0.25, to: 1)
+        animate(plane.outline, key: "opacity", from: 0.25, to: 1)
+      }
+      return
+    }
+    let new = indexed(planes)
+
     func move(_ layer: CALayer, from start: CATransform3D, to end: CATransform3D) {
       guard !CATransform3DEqualToTransform(start, end) else { return }
       // Interpolate the planar projection directly. Decomposing a perspective
@@ -855,20 +862,24 @@ final class Stage: NSView {
     if m.spaceDown { return }
     let location = point(event)
     let double = event.clickCount > 0 && event.clickCount.isMultiple(of: 2) && !m.measure
-    if double && openedRegion {
-      openedRegion = false
-      return
-    }
     let choices = hits(location)
     let command = event.modifierFlags.contains(.command) || commandTarget != nil
-    if double, let target = commandTarget {
+    if double && command {
+      let target = commandTarget ?? choices.first(where: branches.contains) ?? choices.first
+      let child = regionHit
       commandTarget = nil
-      if folded.contains(target), !m.doubleFocus {
-        m.revealRegion(regionHit ?? target, in: target)
+      regionHit = nil
+      openedRegion = false
+      guard let target else { return }
+      if folded.contains(target) && branches.contains(target) {
+        m.revealRegion(child ?? descendant(at: location, in: target, model: m) ?? target, in: target)
       } else {
         m.commandDoubleClick(target)
       }
-      regionHit = nil
+      return
+    }
+    if double && openedRegion {
+      openedRegion = false
       return
     }
     // Resolve the pointer in the frontmost group's own coordinates. Never
@@ -880,7 +891,7 @@ final class Stage: NSView {
         m.revealRegion(child ?? group, in: group)
         return
       }
-      if let child, command && !double {
+      if let child, command {
         if m.measure {
           m.choose(child, fromStage: true)
         } else {
@@ -895,12 +906,7 @@ final class Stage: NSView {
       }
     }
     if command && !m.measure {
-      let hit = m.doubleFocus ? choices.first : choices.first(where: branches.contains) ?? choices.first
-      if double, let hit {
-        m.commandDoubleClick(hit)
-        return
-      }
-      commandTarget = hit
+      commandTarget = choices.first(where: branches.contains) ?? choices.first
     }
     guard var id = choices.first else {
       lastCandidates = []

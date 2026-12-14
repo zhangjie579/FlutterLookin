@@ -403,12 +403,17 @@ final class Inspector: ObservableObject {
   private(set) var inPlaceFoldRevision: Int?
 
   func commandDoubleClick(_ id: Int) {
-    // The hit is already visible. Revealing it would scroll the tree and
-    // can expand ancestors before the double-click toggles its target.
+    guard !measure else { return }
     choose(id)
-    let before = treeRevision
-    doubleClick(id)
-    if !doubleFocus && treeRevision != before { inPlaceFoldRevision = treeRevision }
+    toggleFold(id, inPlace: true)
+  }
+
+  func toggleFold(_ id: Int, inPlace: Bool = false) {
+    guard rows.contains(where: { $0.id == id && $0.branch && !$0.expandedForSearch }) else {
+      return
+    }
+    if folded.contains(id) { folded.remove(id) } else { folded.insert(id) }
+    if inPlace { inPlaceFoldRevision = treeRevision }
   }
 
   @Published var rows = [TreeRow]()

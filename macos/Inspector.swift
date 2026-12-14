@@ -181,15 +181,17 @@ private struct Tree: View {
     return HStack(spacing: 5) {
       if r.branch {
         Button {
-          if collapsed {
-            model.folded.remove(r.id)
-          } else {
-            model.folded.insert(r.id)
-          }
+          model.toggleFold(r.id, inPlace: true)
         } label: {
-          Image(systemName: collapsed ? "chevron.right" : "chevron.down").font(
-            .system(size: 10, weight: .bold)
-          ).frame(width: 24, height: 25)
+          Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .bold))
+            .rotationEffect(.degrees(collapsed ? 0 : 90))
+            .animation(
+              NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                ? nil : .easeInOut(duration: 0.23),
+              value: collapsed
+            )
+            .frame(width: 24, height: 25)
             .contentShape(Rectangle())
         }.buttonStyle(.plain).disabled(r.expandedForSearch)
       } else {
@@ -221,11 +223,7 @@ private struct Tree: View {
       model.choose(r.id)
     }
     .simultaneousGesture(TapGesture(count: 2).onEnded {
-      if NSEvent.modifierFlags.contains(.command) {
-        model.commandDoubleClick(r.id)
-      } else {
-        model.doubleClick(r.id)
-      }
+      model.doubleClick(r.id)
     })
     .onHover { inside in model.hovered = inside ? r.id : nil }
     .contextMenu {
@@ -792,6 +790,8 @@ private final class TreeCanvas: NSView {
 // Only create SwiftUI hosts for the visible portion of the document.
 final class TreeScroller: NSScrollView {
   private weak var inspector: Inspector?
+  private var clickMonitor: Any?
+  private var commandPress: (id: Int, double: Bool)?
   override var acceptsFirstResponder: Bool { true }
   func takeFocus() { window?.makeFirstResponder(self) }
   override func keyDown(with event: NSEvent) {
@@ -822,6 +822,7 @@ final class TreeScroller: NSScrollView {
   private var lastHidden = Set<Int>()
   private var lastFolded = Set<Int>()
   private var lastFocus: Int?
+  private var lastLocal: Bool?
   private var dirtyRows = Set<Int>()
 
   override init(frame: NSRect) {
@@ -838,11 +839,51 @@ final class TreeScroller: NSScrollView {
       object: contentView)
   }
   required init?(coder: NSCoder) { fatalError() }
+  deinit {
+    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+    clickMonitor = nil
+    commandPress = nil
+    if window != nil {
+      clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) {
+        [weak self] event in
+        guard let self, self.handleCommandClick(event) else { return event }
+        return nil
+      }
+    }
+  }
+
+  // Route Command clicks before SwiftUI can rebuild the row's tap gesture after selection.
+  func handleCommandClick(_ event: NSEvent) -> Bool {
+    guard let window, event.windowNumber == window.windowNumber, let inspector else { return false }
+    let point = contentView.convert(event.locationInWindow, from: nil)
+    let index = Int(floor(canvas.convert(point, from: contentView).y / stride))
+    let id = contentView.bounds.contains(point) && rows.indices.contains(index) ? rows[index].id : nil
+    if event.type == .leftMouseDown {
+      commandPress = nil
+      guard event.modifierFlags.contains(.command), let id else { return false }
+      commandPress = (id, event.clickCount > 0 && event.clickCount.isMultiple(of: 2))
+      return true
+    }
+    guard event.type == .leftMouseUp, let press = commandPress else { return false }
+    commandPress = nil
+    if id == press.id {
+      takeFocus()
+      if press.double { inspector.commandDoubleClick(press.id) } else { inspector.choose(press.id) }
+    }
+    return true
+  }
+
   func configure(_ model: Inspector, frame: Snapshot, cell: @escaping (TreeRow) -> AnyView) {
     inspector = model
     model.treeView = self
     makeCell = cell
-    let full = revision != model.treeRevision || lastHidden != model.hidden
+    let sameSnapshot = widthSnapshot === frame
+    let rowsChanged = revision != model.treeRevision
+    let full = !sameSnapshot || rowsChanged || lastHidden != model.hidden
     dirtyRows.removeAll()
     if lastSelected != model.selected || lastHover != model.hovered {
       dirtyRows = Set([lastSelected, model.selected, lastHover, model.hovered].compactMap { $0 })
@@ -851,33 +892,31 @@ final class TreeScroller: NSScrollView {
     lastHover = model.hovered
     lastHidden = model.hidden
     let query = model.searchQuery
-    let inPlaceFold = revision != model.treeRevision && model.inPlaceFoldRevision == model.treeRevision
-    let animateRows = !inPlaceFold && widthSnapshot === frame && lastFolded != model.folded
-      && lastFocus == model.focus && lastQuery == query && query.isEmpty
-      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    var oldPositions = [Int: CGFloat]()
-    let oldOrigin = contentView.bounds.minY
-    if animateRows {
-      for (index, host) in hosts where rows.indices.contains(index) {
-        oldPositions[rows[index].id] = host.layer?.presentation()?.frame.minY ?? host.frame.minY
-      }
-    }
+    let inPlaceFold = rowsChanged && model.inPlaceFoldRevision == model.treeRevision
+    let folding = rowsChanged && sameSnapshot && lastFolded != model.folded
+      && lastFocus == model.focus && lastLocal == model.local && lastQuery == query && query.isEmpty
+    let oldOrigin = contentView.bounds.origin
+    let top = max(0, Int(oldOrigin.y / stride))
+    let topID = rows.indices.contains(top) ? rows[top].id : nil
+    let previousIDs = folding && model.rows.count > rows.count && reveal == model.reveal
+      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? Set(rows.map(\.id)) : nil
     lastFolded = model.folded
     lastFocus = model.focus
-    if widthSnapshot !== frame {
+    lastLocal = model.local
+    if !sameSnapshot {
       widthSnapshot = frame
+      for host in hosts.values { host.removeFromSuperview() }
+      hosts.removeAll()
       normalWidths.removeAll()
       widths.removeAll()
       searchOrigin = nil
       restoreOrigin = nil
     } else if lastQuery.isEmpty && !query.isEmpty {
-      let origin = contentView.bounds.origin
-      let top = max(0, Int(origin.y / stride))
-      if rows.indices.contains(top) {
-        searchOrigin = (rows[top].id, origin.y - CGFloat(top) * stride, origin.x)
+      if let topID {
+        searchOrigin = (topID, oldOrigin.y - CGFloat(top) * stride, oldOrigin.x)
       }
     }
-    if revision != model.treeRevision {
+    if rowsChanged || !sameSnapshot {
       revision = model.treeRevision
       rows = model.rows
       widest = rows.reduce(CGFloat.zero) { width, row in
@@ -910,33 +949,22 @@ final class TreeScroller: NSScrollView {
         searchOrigin = nil
       }
     }
-    if inPlaceFold {
-      // Resizing the document can scroll the clip view before arrange reads it.
-      restoreOrigin = contentView.bounds.origin
-    }
-    arrange(refresh: full)
-    if animateRows {
-      let scrollDelta = contentView.bounds.minY - oldOrigin
-      for (index, host) in hosts where rows.indices.contains(index) {
-        guard let rowLayer = host.layer else { continue }
-        let animation: CABasicAnimation
-        if let oldY = oldPositions[rows[index].id],
-          abs(oldY + scrollDelta - host.frame.minY) < contentSize.height
-        {
-          animation = CABasicAnimation(keyPath: "position.y")
-          animation.isAdditive = true
-          animation.fromValue = oldY + scrollDelta - host.frame.minY
-          animation.toValue = 0
+    if folding || inPlaceFold {
+      // Capture the offset before resizing the document clamps the clip view.
+      var origin = oldOrigin
+      if folding && !inPlaceFold && pending == nil, let topID {
+        if let index = rows.firstIndex(where: { $0.id == topID }) {
+          origin.y += CGFloat(index - top) * stride
         } else {
-          animation = CABasicAnimation(keyPath: "opacity")
-          animation.fromValue = 0
-          animation.toValue = 1
+          let ancestors = Set(frame.path(topID).dropLast())
+          if let index = rows.lastIndex(where: { ancestors.contains($0.id) }) {
+            origin.y = CGFloat(index) * stride
+          }
         }
-        animation.duration = 0.22
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        rowLayer.add(animation, forKey: "fold.row")
       }
+      restoreOrigin = origin
     }
+    arrange(refresh: full, previousIDs: previousIDs)
     dirtyRows.removeAll()
   }
   override func layout() {
@@ -944,7 +972,7 @@ final class TreeScroller: NSScrollView {
     arrange(refresh: false)
   }
   @objc private func scrolled() { arrange(refresh: false) }
-  private func arrange(refresh: Bool) {
+  private func arrange(refresh: Bool, previousIDs: Set<Int>? = nil) {
     guard !updating, let makeCell, contentSize.width > 0, contentSize.height > 0 else { return }
     updating = true
     defer { updating = false }
@@ -980,21 +1008,40 @@ final class TreeScroller: NSScrollView {
     let start = max(0, Int(origin.y / stride) - 1)
     let end = min(rows.count, Int((origin.y + contentSize.height) / stride) + 2)
     let range = start..<max(start, end)
-    for i in hosts.keys.filter({ !range.contains($0) }) {
-      hosts.removeValue(forKey: i)?.removeFromSuperview()
+    let visibleIDs = Set(rows[range].map(\.id))
+    for id in hosts.keys.filter({ !visibleIDs.contains($0) }) {
+      hosts.removeValue(forKey: id)?.removeFromSuperview()
     }
+    var entering = 0
     for i in range {
       let host: NSHostingView<AnyView>
-      if let current = hosts[i] {
+      let row = rows[i]
+      if let current = hosts[row.id] {
         host = current
-        if refresh { host.layer?.removeAnimation(forKey: "fold.row") }
-        if refresh || dirtyRows.contains(rows[i].id) { host.rootView = makeCell(rows[i]) }
+        if refresh || dirtyRows.contains(row.id) { host.rootView = makeCell(row) }
       } else {
-        host = NSHostingView(rootView: makeCell(rows[i]))
+        host = NSHostingView(rootView: makeCell(row))
         host.wantsLayer = true
         host.sizingOptions = []
-        hosts[i] = host
+        hosts[row.id] = host
         canvas.addSubview(host)
+        if previousIDs?.contains(row.id) == false {
+          let fade = CABasicAnimation(keyPath: "opacity")
+          fade.fromValue = 0.15
+          fade.toValue = 1
+          let slide = CABasicAnimation(keyPath: "position.x")
+          slide.isAdditive = true
+          slide.fromValue = -6
+          slide.toValue = 0
+          let appearance = CAAnimationGroup()
+          appearance.duration = 0.25 + min(Double(entering) * 0.012, 0.06)
+          fade.duration = appearance.duration
+          slide.duration = appearance.duration
+          appearance.animations = [fade, slide]
+          appearance.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          host.layer?.add(appearance, forKey: "fold.insert")
+          entering += 1
+        }
       }
       host.frame = NSRect(x: 0, y: CGFloat(i) * stride, width: size.width, height: stride - 1)
     }
