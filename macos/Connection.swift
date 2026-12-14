@@ -346,8 +346,9 @@ final class IOSDiscovery {
   private struct Key: Hashable {
     let index: UInt32
     let name: String
+    let type: String
   }
-  private var browser: DNSServiceRef?
+  private var browsers = [DNSServiceRef]()
   private var queries = [Key: DNSServiceRef]()
   private struct Identity: Hashable {
     let device: String?
@@ -361,24 +362,30 @@ final class IOSDiscovery {
   func start() {
     stop()
     let context = Unmanaged.passUnretained(self).toOpaque()
-    let result = DNSServiceBrowse(
-      &browser, 0, 0, "_dartVmService._tcp", "local.",
-      {
-        _, flags, index, error, name, _, _, context in
-        guard error == 0, let context, let name else { return }
-        let owner = Unmanaged<IOSDiscovery>.fromOpaque(context).takeUnretainedValue()
-        owner.update(
-          Key(index: index, name: String(cString: name)),
-          added: flags & UInt32(kDNSServiceFlagsAdd) != 0)
-      }, context)
-    if result == 0, let browser { DNSServiceSetDispatchQueue(browser, .main) }
+    for type in ["_dartVmService._tcp", "_flutterlookin._tcp"] {
+      var browser: DNSServiceRef?
+      let result = DNSServiceBrowse(
+        &browser, 0, 0, type, "local.",
+        {
+          _, flags, index, error, name, type, _, context in
+          guard error == 0, let context, let name, let type else { return }
+          let owner = Unmanaged<IOSDiscovery>.fromOpaque(context).takeUnretainedValue()
+          owner.update(
+            Key(index: index, name: String(cString: name), type: String(cString: type)),
+            added: flags & UInt32(kDNSServiceFlagsAdd) != 0)
+        }, context)
+      if result == 0, let browser {
+        browsers.append(browser)
+        DNSServiceSetDispatchQueue(browser, .main)
+      }
+    }
   }
 
   func stop() {
     checks.values.forEach { $0.cancel() }
     checks.removeAll()
-    if let browser { DNSServiceRefDeallocate(browser) }
-    browser = nil
+    browsers.forEach { DNSServiceRefDeallocate($0) }
+    browsers.removeAll()
     for query in queries.values { DNSServiceRefDeallocate(query) }
     queries.removeAll()
     records.removeAll()
@@ -395,7 +402,7 @@ final class IOSDiscovery {
     guard queries[key] == nil else { return }
     var query: DNSServiceRef?
     let result = DNSServiceResolve(
-      &query, 0, key.index, key.name, "_dartVmService._tcp", "local.",
+      &query, 0, key.index, key.name, key.type, "local.",
       {
         ref, _, _, error, _, host, port, length, txt, context in
         guard error == 0, let context, let host, let txt else { return }
@@ -419,19 +426,27 @@ final class IOSDiscovery {
     let name = normalized(String(host.split(separator: ".").first ?? ""))
     let matches = physicalDevices.filter { normalized($0.name) == name }
     let phone = !local && matches.count == 1 ? matches.first : nil
-    guard local || phone != nil, let url = Self.endpoint(port: port, txt: txt) else { return }
-    let session = IOSSession(url: url, device: phone)
+    let http = key.type.hasPrefix("_flutterlookin.")
+    guard let url = http ? Self.httpEndpoint(port: port, txt: txt) : Self.endpoint(port: port, txt: txt) else { return }
+    // A phone's mDNS host name can differ from its display name. Verify the
+    // authenticated endpoint through each paired device instead of guessing.
+    let candidates: [IOSSession] = http
+      ? (local ? [IOSSession(url: url, device: nil)] : physicalDevices.map { IOSSession(url: url, device: $0) })
+      : (local || phone != nil ? [IOSSession(url: url, device: phone)] : [])
     checks[key]?.cancel()
     checks[key] = Task { @MainActor [weak self] in
       // The VM and DDS may advertise different ports for the very same app.
       // Check the actual transport and extension without taking a screenshot.
       for attempt in 0..<3 {
-        let identity = try? await Self.identify(session)
-        guard !Task.isCancelled else { return }
-        if let identity {
-          self?.records[key] = (identity, session)
-          self?.publish()
-          break
+        for session in candidates {
+          let identity = try? await Self.identify(session)
+          guard !Task.isCancelled else { return }
+          if let identity {
+            self?.records[key] = (identity, session)
+            self?.publish()
+            self?.checks[key] = nil
+            return
+          }
         }
         if attempt == 0 {
           self?.records[key] = nil
@@ -449,6 +464,15 @@ final class IOSDiscovery {
   private static func identify(_ session: IOSSession) async throws -> Identity {
     let tunnel = try IOSForward(session)
     defer { withExtendedLifetime(tunnel) {} }
+    if session.url.scheme == "http" {
+      let request = URLRequest(url: tunnel.url.appendingPathComponent("info"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+      let (data, response) = try await URLSession.shared.data(for: request)
+      guard (response as? HTTPURLResponse)?.statusCode == 200,
+        let info = try JSONSerialization.jsonObject(with: data) as? JSON,
+        info["service"] as? String == "FlutterLookin", info["platform"] as? String == "ios",
+        let pid = info["pid"] as? Int, pid > 0 else { throw Failure("无效的 iOS HTTP 服务") }
+      return Identity(device: session.device?.udid, pid: pid)
+    }
     return try await withVM(tunnel.url, timeoutSeconds: 4) { vm, _, _ in
       guard vm["operatingSystem"] as? String == "ios", let pid = vm["pid"] as? Int, pid > 0
       else { throw Failure("无效的 iOS VM") }
@@ -459,7 +483,10 @@ final class IOSDiscovery {
   private func publish() {
     var endpoints = [String: IOSSession]()
     var seen = Set<Identity>()
-    for key in records.keys.sorted(by: { $0.name < $1.name }) {
+    for key in records.keys.sorted(by: {
+      let a = $0.type.hasPrefix("_flutterlookin."), b = $1.type.hasPrefix("_flutterlookin.")
+      return a != b ? a : $0.name < $1.name
+    }) {
       guard let (identity, session) = records[key], seen.insert(identity).inserted else { continue }
       let app = key.name.replacingOccurrences(
         of: #" \([0-9]+\)$"#, with: "", options: .regularExpression)
@@ -470,6 +497,14 @@ final class IOSDiscovery {
   }
 
   deinit { stop() }
+
+  static func httpEndpoint(port: Int, txt: Data?) -> URL? {
+    guard (1...65535).contains(port), let txt,
+      let data = NetService.dictionary(fromTXTRecord: txt)["path"],
+      let path = String(data: data, encoding: .utf8),
+      path.range(of: #"^/[a-zA-Z0-9_-]+/$"#, options: .regularExpression) != nil else { return nil }
+    return URL(string: "http://127.0.0.1:\(port)\(path)")
+  }
 
   static func endpoint(port: Int, txt: Data?) -> URL? {
     guard

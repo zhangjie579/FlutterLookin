@@ -91,3 +91,35 @@ if CommandLine.arguments.contains("--live") {
   }
   withExtendedLifetime(discovery) {}
 }
+
+let httpTXT = NetService.data(fromTXTRecord: ["path": Data("/release_test/".utf8)])
+precondition(IOSDiscovery.httpEndpoint(port: 47175, txt: httpTXT)?.absoluteString == "http://127.0.0.1:47175/release_test/")
+precondition(IOSDiscovery.httpEndpoint(port: 0, txt: httpTXT) == nil)
+precondition(IOSDiscovery.httpEndpoint(port: 47175, txt: NetService.data(fromTXTRecord: ["path": Data("/../".utf8)])) == nil)
+
+if let flag = CommandLine.arguments.firstIndex(of: "--http-fixture") {
+  let port = Int(CommandLine.arguments[flag + 1])!
+  let service = NetService(domain: "local.", type: "_flutterlookin._tcp.", name: "Release discovery test", port: Int32(port))
+  service.setTXTRecord(httpTXT)
+  let discovery = IOSDiscovery()
+  _ = NSApplication.shared
+  let model = Inspector()
+  var passed = false
+  discovery.changed = { endpoints in
+    guard !passed, let session = endpoints.values.first(where: { $0.url.port == port }) else { return }
+    precondition(session.url.scheme == "http" && session.url.path == "/release_test")
+    passed = true
+  }
+  discovery.start()
+  model.device = direct
+  model.scan()
+  service.publish()
+  let deadline = Date(timeIntervalSinceNow: 12)
+  while model.snapshot == nil && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) }
+  precondition(model.snapshot != nil, "Automatic HTTP capture failed: \(model.status)")
+  model.disconnect()
+  discovery.stop()
+  service.stop()
+  precondition(passed, "HTTP Bonjour discovery and authenticated verification failed")
+  print("PASS: live HTTP Bonjour publication, resolution and authenticated verification")
+}

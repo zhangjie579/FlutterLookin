@@ -41,6 +41,15 @@ Future<HttpServer> serve(
       } else if (request.uri.path == path) {
         response.headers.contentType = ContentType.html;
         response.write(panel);
+      } else if (request.uri.path == '${path}info') {
+        response.headers.contentType = ContentType.json;
+        response.write(
+          jsonEncode({
+            'service': 'FlutterLookin',
+            'platform': Platform.operatingSystem,
+            'pid': pid,
+          }),
+        );
       } else if (request.uri.path == '${path}snapshot') {
         if (busy) {
           response.statusCode = 429;

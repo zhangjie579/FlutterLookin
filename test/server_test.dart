@@ -60,6 +60,11 @@ void main() {
       }
 
       expect(await request('', 200), contains('PickView'));
+      final info = jsonDecode(await request('info', 200));
+      expect(info['service'], 'FlutterLookin');
+      expect(info['platform'], Platform.operatingSystem);
+      expect(info['pid'], pid);
+      await request('/info', 404);
       expect(await request('snapshot', 200), '{"width":320}');
       await request('/snapshot', 404);
       await request('snapshot', 403, method: 'POST');

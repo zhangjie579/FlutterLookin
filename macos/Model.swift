@@ -816,7 +816,12 @@ final class Inspector: ObservableObject {
           } else if self.device == direct && self.snapshot == nil && !self.loading
             && !endpoints.isEmpty
           {
-            self.status = "已发现 iOS 调试会话，请在设备列表选择"
+            if endpoints.count == 1, let session = endpoints.values.first, session.url.scheme == "http" {
+              self.device = session.device?.label ?? endpoints.keys.first!
+              self.connectIOS(session)
+            } else {
+              self.status = "已发现 iOS 会话，请在设备列表选择"
+            }
           }
         }
         self.iosDiscovery.start()
@@ -832,7 +837,7 @@ final class Inspector: ObservableObject {
         if case .failure(let error) = android {
           self.status = error.localizedDescription
         } else if ready.count == 1 || list.contains(previous) || (!list.isEmpty && ready.isEmpty) {
-          self.connect()
+          self.connect(promptForHTTP: false)
         } else {
           self.status = list.isEmpty ? "正在发现 iOS 调试会话，也可直接输入本机会话链接" : "请选择目标设备后连接"
         }

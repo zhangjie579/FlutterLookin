@@ -36,7 +36,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>发现并连接本地 iOS Flutter Debug 会话。</string>
-<key>NSBonjourServices</key><array><string>_dartVmService._tcp</string></array>
+<key>NSBonjourServices</key><array><string>_dartVmService._tcp</string><string>_flutterlookin._tcp</string></array>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST

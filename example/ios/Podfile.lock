@@ -1,15 +1,21 @@
 PODS:
   - Flutter (1.0.0)
+  - FlutterLookin (0.1.0):
+    - Flutter
 
 DEPENDENCIES:
   - Flutter (from `Flutter`)
+  - FlutterLookin (from `.symlinks/plugins/FlutterLookin/ios`)
 
 EXTERNAL SOURCES:
   Flutter:
     :path: Flutter
+  FlutterLookin:
+    :path: ".symlinks/plugins/FlutterLookin/ios"
 
 SPEC CHECKSUMS:
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
+  FlutterLookin: 1afd6d43b2b51f8ab5368adaefc6d4dd611fd58c
 
 PODFILE CHECKSUM: 3c63482e143d1b91d2d2560aee9fb04ecc74ac7e
 

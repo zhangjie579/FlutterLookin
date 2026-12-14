@@ -23,6 +23,7 @@ abstract final class FlutterLookin {
 
   static bool _registered = false;
   static GlobalKey? _screenshotKey;
+  static const _discovery = MethodChannel('dev.pickview/discovery');
   static const _channel = MethodChannel('dev.pickview/coordinator');
 
   /// Called by Flutter's generated Dart plugin registrant in each engine.
@@ -117,6 +118,8 @@ abstract final class FlutterLookin {
 
   /// Starts the loopback HTTP endpoint. Profile and opted-in Release
   /// builds require the [screenshotKey] of a full-screen [RepaintBoundary].
+  /// iOS Release also publishes Bonjour for automatic HTTP discovery.
+  /// Debug and Profile retain VM Service discovery.
   /// Pass enabled: true only in trusted builds that may expose UI data.
   static Future<void> start({
     int port = 47175,
@@ -144,6 +147,16 @@ abstract final class FlutterLookin {
       final server = await pending;
       if (!identical(_server, pending)) return;
       _sessionUri = address;
+      if (Platform.isIOS && kReleaseMode && address != null) {
+        try {
+          await _discovery.invokeMethod<void>('publish', {
+            'port': address!.port,
+            'path': address!.path,
+          });
+        } catch (error) {
+          debugPrint('FlutterLookin Bonjour 未启动，仍可手动连接：$error');
+        }
+      }
       debugPrint(
         Platform.isIOS
             ? 'PickView • iOS USB: iproxy ${server.port}:${server.port}'
@@ -159,6 +172,11 @@ abstract final class FlutterLookin {
     final pending = _server;
     if (pending == null) return;
     try {
+      if (Platform.isIOS && kReleaseMode) {
+        try {
+          await _discovery.invokeMethod<void>('stop');
+        } catch (_) {}
+      }
       await (await pending).close(force: true);
     } finally {
       _server = null;

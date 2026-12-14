@@ -34,7 +34,7 @@ dependencies:
 flutter pub get
 ```
 
-首次添加或更新原生插件后，需要停止应用并完整重编 Debug 宿主，热重载或热重启不能替代原生插件注册。混合工程还需重新构建并安装 Android 宿主。工程要求及仅 Gradle 接入方式见下方“接入现有 Flutter 工程或混合模块”。
+首次添加或更新原生插件后，需要停止应用并完整重编对应构建模式的宿主，热重载或热重启不能替代原生插件注册。混合工程还需重新构建并安装 Android 宿主。工程要求及仅 Gradle 接入方式见下方“接入现有 Flutter 工程或混合模块”。
 
 ### 2A. Android 自动接入
 
@@ -63,6 +63,89 @@ void main() {
 ```
 
 如果已有 `FlutterLookin.start()`，它也会注册扩展，无需重复调用。启动 Debug 应用后，在 FlutterLookin 顶部选择设备或会话。客户端会验证 VM WebSocket 和 `ext.pickview.snapshot`，同一设备上的同一进程只显示一次。
+
+### 2C. iOS 原生宿主安装与注册
+
+`ios/FlutterLookin.podspec` 属于 FlutterLookin 插件，用于安装 Objective-C 实现 `ios/Classes/FlutterLookinPlugin.h` 和 `FlutterLookinPlugin.m`。该原生类负责 Release 的 Bonjour HTTP 广播，Dart 通过 `dev.pickview/discovery` MethodChannel 调用。Debug / Profile 不调用此广播，继续使用原来的 VM Service 连接方式。
+
+以下步骤适用于使用 CocoaPods 的项目。依赖需要先加到 Flutter 应用或 Flutter 模块的 `pubspec.yaml`，不能仅在原生 Podfile 引入此 pod 后就开始采集。组件树、截图和 HTTP 服务仍由 Flutter 中的 Dart 初始化代码提供。
+
+#### 普通 Flutter 应用
+
+在 Flutter 项目根目录执行：
+
+```sh
+flutter pub get
+cd ios
+pod install
+open Runner.xcworkspace
+```
+
+如果项目通过 Bundler 管理 CocoaPods，请用 `bundle exec pod install`。用 Xcode 打开 `.xcworkspace`，选择目标模式完整构建，或返回 Flutter 项目根目录执行 `flutter run --release`。新增原生代码不能通过热重载安装。
+
+Flutter 的 Podfile helper 会根据插件声明自动安装此 pod，**无需在 Podfile 手写 `pod 'FlutterLookin'`，也无需复制原生源码**。保留宿主原有的插件注册调用即可，本仓库示例的 AppDelegate 如下：
+
+```swift
+import Flutter
+import UIKit
+
+@main
+@objc class AppDelegate: FlutterAppDelegate {
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    GeneratedPluginRegistrant.register(with: self)
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+}
+```
+
+如果项目已经调用过 `GeneratedPluginRegistrant.register`，请沿用原有注册流程，不要重复注册。不要修改自动生成的 GeneratedPluginRegistrant 文件。Release 初始化和 Info.plist 配置见下方“iOS Release Bonjour 自动连接”。
+
+#### 原生 iOS 应用嵌入 Flutter 模块（add-to-app）
+
+1. 在 **Flutter 模块** 的 `pubspec.yaml` 添加 FlutterLookin 依赖，并在模块目录执行 `flutter pub get`。
+2. 在 **原生 iOS 宿主** 的 Podfile 中，沿用 Flutter 模块的 podhelper 接入。如果尚未接入，可按下面的示意补齐路径与 target。
+3. 在原生宿主目录执行 `pod install`，打开宿主的 `.xcworkspace` 完整构建。
+4. 将下方 Bonjour 权限和服务类型加到 **原生宿主应用 target 实际使用的 Info.plist**。Flutter 模块的配置不能替代宿主配置。
+5. 在实际运行 Flutter Dart 入口的 Engine 上注册生成的插件，随后打开 Flutter 页面。Dart 入口仍需调用上述 `FlutterLookin.start` 并传入全屏截图 key。
+
+下面是原生宿主 Podfile 的 Flutter 部分示意。请合并到现有 Podfile，保留工程已有的 pods、target 和安装钩子。路径以原生宿主目录为基准。
+
+```ruby
+flutter_application_path = '../my_flutter'
+load File.join(flutter_application_path, '.ios', 'Flutter', 'podhelper.rb')
+
+target 'MyNativeApp' do
+  install_all_flutter_pods(flutter_application_path)
+end
+
+post_install do |installer|
+  flutter_post_install(installer) if defined?(flutter_post_install)
+end
+```
+
+对于自行创建 FlutterEngine 的 Swift 宿主，插件要注册到 **同一个 Engine**。把注册调用放进已有的 Engine 初始化位置，不要额外创建一个用于注册的 Engine：
+
+```swift
+import Flutter
+import FlutterPluginRegistrant
+
+// flutterEngine 是宿主已有的、运行 Flutter 页面的 Engine。
+flutterEngine.run()
+GeneratedPluginRegistrant.register(with: flutterEngine)
+```
+
+如果引擎已由宿主、FlutterBoost 或其他集成层注册全部插件，应沿用其注册流程。多 Engine 场景下，每个启用检查服务的 Engine 都需要原生插件注册，HTTP 采集仍局限于启动服务的 Isolate，不会自动切换到其他 Engine。
+
+如果宿主使用预编译 XCFramework 集成，请在 Flutter 模块更新依赖后，按现有流程重新运行 `flutter build ios-framework` 并更新相应模式的全部 Flutter 框架和插件产物。宿主需要链接、按产物要求嵌入新增的 FlutterLookin 原生框架，同时更新生成的插件注册产物，不能继续使用添加插件之前的旧框架。Info.plist 和 Engine 注册要求相同。
+
+#### 确认安装是否生效
+
+- 宿主 `Podfile.lock` 应出现 `FlutterLookin`，生成的插件注册代码应包含 `FlutterLookinPlugin`。
+- Release 启动后若日志出现 `MissingPluginException`，检查是否已完整安装原生插件，以及插件是否注册到了实际运行 Dart 的 Engine。
+- 若日志提示缺少 `NSBonjourServices` 或 `NSLocalNetworkUsageDescription`，检查实际宿主 target 的 Info.plist。未完成 Bonjour 配置时 HTTP 服务仍可手动连接。
 
 ### 可选的 Dart HTTP 入口
 
@@ -116,9 +199,34 @@ void main() {
 Release 需要调用 `FlutterLookin.start`，单独调用 `registerWith` 无效。服务仅监听设备回环地址，使用日志中以 `PickView • http://127.0.0.1` 开头的完整地址（含随机路径）。
 
 - Android 宿主需要在主 Manifest 或 `android/app/src/release/AndroidManifest.xml` 中声明 `<uses-permission android:name="android.permission.INTERNET"/>`。在 Mac 端选择 ADB 设备，或按日志提示执行 `adb forward` 后输入完整地址。
-- iPhone 真机没有 Release VM 会话。Mac 安装 `brew install libusbmuxd` 后，选择 iPhone，点击“输入链接”，粘贴完整 HTTP 地址或整行 PickView 地址日志。客户端自动用 `iproxy` 转发实际端口。已手动转发时请选择“本机直连 · iOS / 已转发”。应用重启后需重新获取地址。
+- iPhone 真机没有 Release VM 会话，配置下述 Bonjour 后可自动发现并连接 HTTP 服务。未启用 Bonjour 时，Mac 安装 `brew install libusbmuxd` 后，选择 iPhone，点击“输入链接”，粘贴完整 HTTP 地址或整行 PickView 地址日志。客户端自动用 `iproxy` 转发实际端口。已手动转发时请选择“本机直连 · iOS / 已转发”。应用重启后需重新获取地址。
 - 内测包看不到控制台日志时，可在 `await FlutterLookin.start(...)` 后读取 `FlutterLookin.sessionUri`，在内部调试菜单显示或复制。服务未开启或已关闭时返回 `null`。
 - 可采集当前 Isolate 的 Widget 树、文字、布局、截图和图层预览。Release 不采集 Inspector 源码位置和调试属性。使用 `--obfuscate` 会影响类型名和按名称筛选根节点。Android 原生协调器仍仅限 Debug。
+
+#### iOS Release Bonjour 自动连接
+
+新增的 `_flutterlookin._tcp` HTTP 广播仅在 `kReleaseMode` 下启用。Debug 和 Profile 继续使用原有的 `_dartVmService._tcp` VM Service 发现和连接，不发布新的 HTTP 广播。原有手动 HTTP 入口仍可使用。
+
+Release 应用必须调用 `FlutterLookin.start(enabled: true, screenshotKey: screenshotKey)` 启动 HTTP 服务，并使用上述全屏 `RepaintBoundary`。只配置 Info.plist 或只调用 `registerWith` 不会启动 HTTP 广播。
+
+在宿主 `ios/Runner/Info.plist` 的顶层 `<dict>` 添加以下配置。已有 `NSBonjourServices` 时合并数组，保留原来的服务类型。
+
+```xml
+<key>NSLocalNetworkUsageDescription</key>
+<string>允许 FlutterLookin 发现并连接界面检查服务。</string>
+<key>NSBonjourServices</key>
+<array>
+    <string>_flutterlookin._tcp</string>
+</array>
+```
+
+更新依赖后执行 `flutter pub get` 并完整重新构建 iOS 应用，热重载无法安装新增原生插件。示例已配置这两项。首次使用允许 iPhone 和 Mac 的本地网络权限，拒绝后可在系统设置中重新开启。
+
+iPhone 与 Mac 需要能通过本地网络发现 Bonjour 服务（通常连接同一 Wi-Fi），同时设备需要与 Mac 配对并信任。安装 `brew install libusbmuxd`，通过 USB 连接，或启用 Xcode 的网络设备连接。Mac 客户端刷新设备后会自动发现 HTTP 会话。只有一个 HTTP 会话时自动连接，多个会话时选择目标设备或应用，无需输入地址。
+
+Release 模式下，库会广播实际 HTTP 端口和随机会话路径。Mac 验证服务身份后通过 `iproxy` 建立转发，HTTP 仍仅监听设备的 `127.0.0.1`。关闭服务时撤销广播，应用重启后广播新地址。Bonjour 广播含会话路径，因此仅在可信的内测网络启用。
+
+仅插 USB 且无可用 Bonjour 网络时，无法依靠此广播自动发现，请使用上述手动 HTTP 链接。无需开放局域网 HTTP 监听端口。服务未启动、权限未允许、设备未配对、或 `iproxy` 未安装时，也无法自动连接。
 
 #### 使用注意事项
 
