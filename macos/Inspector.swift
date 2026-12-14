@@ -131,7 +131,7 @@ private struct Tree: View {
           .foregroundStyle(.secondary).font(.caption)
         Spacer()
         Button {
-          model.folded = Set(model.visible)
+          model.foldBranches(atDepth: 0)
         } label: {
           Image(systemName: "arrow.up.and.down.text.horizontal")
         }.help("全部折叠")
@@ -182,7 +182,7 @@ private struct Tree: View {
       if r.branch {
         Button {
           if collapsed {
-            model.expandOneLevel(r.id)
+            model.folded.remove(r.id)
           } else {
             model.folded.insert(r.id)
           }
@@ -219,7 +219,13 @@ private struct Tree: View {
       model.treeView?.takeFocus()
       model.choose(r.id)
     }
-    .simultaneousGesture(TapGesture(count: 2).onEnded { model.doubleClick(r.id) })
+    .simultaneousGesture(TapGesture(count: 2).onEnded {
+      if NSEvent.modifierFlags.contains(.command) {
+        model.commandDoubleClick(r.id)
+      } else {
+        model.doubleClick(r.id)
+      }
+    })
     .onHover { inside in model.hovered = inside ? r.id : nil }
     .contextMenu {
       Button("从此组件测量间距") { model.measureFrom(r.id) }.disabled(n.rect == nil)
@@ -844,7 +850,8 @@ final class TreeScroller: NSScrollView {
     lastHover = model.hovered
     lastHidden = model.hidden
     let query = model.searchQuery
-    let animateRows = widthSnapshot === frame && lastFolded != model.folded
+    let inPlaceFold = revision != model.treeRevision && model.inPlaceFoldRevision == model.treeRevision
+    let animateRows = !inPlaceFold && widthSnapshot === frame && lastFolded != model.folded
       && lastFocus == model.focus && lastQuery == query && query.isEmpty
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     var oldPositions = [Int: CGFloat]()
@@ -901,6 +908,10 @@ final class TreeScroller: NSScrollView {
         }
         searchOrigin = nil
       }
+    }
+    if inPlaceFold {
+      // Resizing the document can scroll the clip view before arrange reads it.
+      restoreOrigin = contentView.bounds.origin
     }
     arrange(refresh: full)
     if animateRows {

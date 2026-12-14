@@ -11,7 +11,7 @@ extension Inspector {
     if doubleFocus {
       isolate(id)
     } else if rows.contains(where: { $0.id == id && $0.branch }) {
-      if folded.contains(id) { expandOneLevel(id) } else { folded.insert(id) }
+      if folded.contains(id) { folded.remove(id) } else { folded.insert(id) }
     }
   }
   func root(in frame: Snapshot) -> Int? {

@@ -36,22 +36,77 @@ step()
 precondition(m.rows.map(\.id) == [0, 1, 2] && m.spacing == 40)
 m.choose(2)
 m.navigateTree(124)
-precondition(m.rows.map(\.id) == [0, 1, 2, 3])
-m.expandOneLevel(3)
-precondition(m.rows.count == 5)
+precondition(m.rows.count == 120 && m.folded.isEmpty)
+m.doubleClick(10)
 m.navigateTree(123)
+precondition(m.folded == [2, 10])
 m.navigateTree(124)
-precondition(m.rows.count == 4)
+precondition(m.rows.count == 11 && m.folded == [10])
+m.doubleClick(10)
+m.foldBranches(atDepth: 0)
+precondition(m.rows.count == 1 && m.folded == [0])
+m.doubleClick(0)
+precondition(m.rows.count == 120)
 m.isolate(2)
 step()
 precondition(m.rows.map(\.id) == [2, 3, 4])
+precondition(m.folded == [4])
+// Simulate an independently collapsed nested group.
+m.folded.insert(10)
+m.hidden.insert(11)
 let canvas = descendants(root).compactMap { $0 as? Stage }.first!
+func stageClick(_ count: Int, at point: CGPoint, command: Bool = true) {
+  func event(_ type: NSEvent.EventType) -> NSEvent {
+    NSEvent.mouseEvent(
+      with: type, location: canvas.convert(point, to: nil), modifierFlags: command ? [.command] : [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+      context: nil, eventNumber: count, clickCount: count, pressure: 1)!
+  }
+  canvas.mouseDown(with: event(.leftMouseDown))
+  canvas.mouseUp(with: event(.leftMouseUp))
+}
+func checkStationaryFold() {
+  canvas.update(m)
+  for key in ["fold.transform", "fold.path", "fold.opacity"] {
+    precondition(foldingLayers(key).isEmpty, "Unexpected Command fold animation: \(key)")
+  }
+}
+canvas.update(m)
+let groupCenter = canvas.projectedCenter(4)!
+stageClick(1, at: groupCenter)
+canvas.update(m)
+precondition(m.rows.count == 3 && canvas.projectedCenter(4) == groupCenter)
+stageClick(2, at: CGPoint(x: groupCenter.x + 2, y: groupCenter.y))
+checkStationaryFold()
+RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
+precondition(m.selected == 10 && m.rows.map(\.id) == Array(2...10) && m.folded == [10])
+precondition(canvas.projectedCenter(4) == groupCenter)
+canvas.rotate(161, 0)
+let exposed = canvas.projectedCenter(4)!
+precondition(canvas.hits(exposed).first == 4)
+let previousReveal = m.reveal
+stageClick(3, at: exposed)
+precondition(m.reveal == previousReveal)
+stageClick(4, at: exposed)
+precondition(m.folded.contains(4) && m.rows.count == 3)
+checkStationaryFold()
+precondition(m.reveal == previousReveal && canvas.projectedCenter(4) == exposed)
+canvas.rotate(-161, 0)
+m.hidden.remove(11)
+step()
+stageClick(1, at: groupCenter)
+RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
+precondition(m.selected == 119 && m.rows.last?.id == 119)
+m.folded = [4, 10]
+m.choose(4)
+step()
+print("PASS: Command double-click restores nested branches, single-click reveals descendant")
 func foldingLayers(_ key: String) -> [CALayer] {
   (canvas.layer?.sublayers ?? []).filter { $0.animation(forKey: key) != nil }
 }
 if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
   canvas.rotate(172, 0)
-  m.expandOneLevel(4)
+  m.doubleClick(4)
   canvas.update(m)
   precondition(!foldingLayers("fold.transform").isEmpty)
   for layer in foldingLayers("fold.transform") {
@@ -85,7 +140,7 @@ canvas.mouseUp(with: blankEvent(.leftMouseUp))
 precondition(m.selected == nil && m.focus == 2)
 m.isolate(nil)
 step()
-print("PASS: incremental expansion and blank canvas deselection")
+print("PASS: subtree expansion and blank canvas deselection")
 let all = descendants(root)
 let grips = all.compactMap { $0 as? GripView }.sorted { $0.side > $1.side }
 guard let tree = all.compactMap({ $0 as? TreeScroller }).first, grips.count == 2 else {
@@ -116,6 +171,13 @@ dumpState()
 shot("deep")
 let shown = tree.contentView.bounds
 precondition(shown.minX > 1000 && shown.maxY >= 3119)
+m.commandDoubleClick(118)
+step()
+precondition(tree.contentView.bounds.minY == shown.minY - 26)
+let collapsedOrigin = tree.contentView.bounds.origin
+m.commandDoubleClick(118)
+step()
+precondition(tree.contentView.bounds.origin == collapsedOrigin)
 tree.contentView.scroll(to: .zero)
 tree.reflectScrolledClipView(tree.contentView)
 step()
@@ -137,6 +199,14 @@ precondition(grips[0].width == a && grips[1].width == b)
 m.choose(50, fromStage: true)
 step()
 let browsingOrigin = tree.contentView.bounds.origin
+m.commandDoubleClick(115)
+step()
+precondition(tree.contentView.bounds.origin == browsingOrigin)
+m.commandDoubleClick(115)
+step()
+precondition(tree.contentView.bounds.origin == browsingOrigin)
+m.choose(50, fromStage: true)
+step()
 m.search = "VeryDeeply"
 step()
 precondition(tree.contentView.bounds.origin != browsingOrigin)
@@ -167,6 +237,41 @@ precondition(m.selected == 119 && m.folded == [0] && !m.search.isEmpty)
 m.navigateTree(53)
 precondition(m.rows.map(\.id) == [0] && m.folded == [0])
 print("PASS")
+// Three cards share a collapsed root. Each has its own image and badge group.
+var cards = obj
+var nodes: [JSON] = [
+  ["name": "Grid", "parent": -1, "local": true, "rect": [0, 0, 240, 100]]
+]
+for x in [0, 80, 160] {
+  let card = nodes.count
+  nodes.append(["name": "Card", "parent": 0, "local": true, "rect": [x, 0, 80, 100]])
+  nodes.append(["name": "Box", "parent": card, "local": true, "rect": [x, 0, 80, 100]])
+  nodes.append(["name": "Image", "parent": card + 1, "local": true, "rect": [x, 0, 80, 70]])
+  nodes.append(["name": "Badge", "parent": card + 1, "local": true, "rect": [x, 70, 80, 30]])
+  nodes.append(["name": "Text", "parent": card + 3, "local": true, "rect": [x, 70, 80, 30]])
+}
+cards["nodes"] = nodes
+m.install(try! Snapshot(JSONSerialization.data(withJSONObject: cards)), offline: true)
+for (spatial, command) in [(false, false), (true, false), (true, true)] {
+  m.spatial = spatial
+  m.foldBranches(atDepth: 0)
+  step()
+  let middle = canvas.projectedCenter(0)!
+  stageClick(1, at: middle, command: command)
+  if !command { precondition(m.selected == 8) }
+  stageClick(2, at: middle, command: command)
+  checkStationaryFold()
+  precondition(m.selected == 8 && m.rows.map(\.id) == [0, 1, 6, 7, 8, 9, 11])
+  precondition(m.folded == [1, 9, 11])
+  precondition(canvas.projectedCenter(8) != nil && canvas.projectedCenter(3) == nil)
+  precondition(canvas.projectedCenter(13) == nil && canvas.projectedCenter(10) == nil)
+  stageClick(1, at: canvas.projectedCenter(11)!, command: false)
+  precondition(m.selected == 13 && m.folded == [1, 9, 14] && m.rows.contains { $0.id == 8 })
+}
+m.foldBranches(atDepth: 0)
+m.revealRegion(0, in: 0)
+precondition(m.rows.map(\.id) == [0, 1, 6, 11] && m.folded == [1, 6, 11])
+print("PASS: picking one card exposes only its image path and preserves adjacent branches")
 let frame = try! Snapshot(data)
 m.install(frame)
 m.folded = []

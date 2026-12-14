@@ -27,6 +27,14 @@ final class Stage: NSView {
     var collapsed = false
     var transform = CATransform3DIdentity
 
+    var displayed: Plane {
+      guard layer.animation(forKey: "fold.transform") != nil,
+        let transform = layer.presentation()?.transform else { return self }
+      var copy = self
+      copy.transform = transform
+      return copy
+    }
+
     func project(_ point: CGPoint) -> CGPoint {
       let t = transform
       let w = point.x * t.m14 + point.y * t.m24 + t.m44
@@ -57,9 +65,11 @@ final class Stage: NSView {
   private var foldGeneration = 0
   private var ids = [Int](), hiddenIDs = Set<Int>()
   private var focus: Int?
+  private var branches = Set<Int>()
   private var folded = Set<Int>()
   private var crop = CGRect.zero
   private var maxDepth = 0
+  private var fitDepth = 0
   private var seed = -1
   private static let front = simd_quatd(angle: 0, axis: [0, 1, 0])
   private var orientation = Stage.front
@@ -68,6 +78,10 @@ final class Stage: NSView {
   private var dragStart = CGPoint.zero, previous = CGPoint.zero
   private var didDrag = false, translating = false
   private var tracking: NSTrackingArea?
+  private var pendingPick: Timer?
+  private var commandTarget: Int?
+  private var regionHit: Int?
+  private var openedRegion = false
   private var lastCandidates = [Int]()
   private var active: Int?, hover: Int?, pinned: Int?
   private var spacing = 0.0, zoom = 0.0, spatial = false, borders = false
@@ -121,10 +135,17 @@ final class Stage: NSView {
     let reset = seed != m.resetID || snapshot == nil
     let straighten = freeRotation && !m.freeRotation
     let geometry = refresh || spacing != m.spacing || zoom != m.zoom || reset || straighten
-    let animateFold = snapshot === frame && spatial && m.spatial && !reset && !straighten
+    let folding = snapshot === frame && spatial && m.spatial && !reset && !straighten
       && ids == m.visible && hiddenIDs == m.hidden && focus == m.focus && folded != m.displayedFolded
+    let keepCamera = folding && m.inPlaceFoldRevision == m.treeRevision
+    let animateFold = folding && !keepCamera
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let previousPlanes = animateFold ? planes + departingPlanes : []
+    if geometry || m.measure || active != m.selected {
+      pendingPick?.invalidate()
+      pendingPick = nil
+      commandTarget = nil
+    }
     if reset { pan = .zero }
     if straighten || reset {
       orientation = m.freeRotation
@@ -151,15 +172,19 @@ final class Stage: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for plane in previousPlanes {
-      let displayed = plane.layer.presentation()
-      let motion = plane.layer.animation(forKey: "fold.transform") as? CAKeyframeAnimation
-      plane.layer.transform = displayed?.transform
-        ?? (motion?.values?.first as? NSValue)?.caTransform3DValue ?? plane.layer.transform
-      if let displayed { plane.layer.opacity = displayed.opacity }
-      if let displayed = plane.outline.presentation() {
-        plane.outline.path = displayed.path
-        plane.outline.opacity = displayed.opacity
+      // Only sample a presentation layer when interrupting real motion.
+      // A newly attached layer may still present its initial identity transform.
+      if let motion = plane.layer.animation(forKey: "fold.transform") as? CAKeyframeAnimation {
+        let start = (motion.values?.first as? NSValue)?.caTransform3DValue
+        let current = plane.layer.presentation()?.transform
+        plane.layer.transform = current.flatMap { CATransform3DIsIdentity($0) ? nil : $0 }
+          ?? start ?? plane.layer.transform
       }
+      if plane.layer.animation(forKey: "fold.opacity") != nil,
+        let displayed = plane.layer.presentation() { plane.layer.opacity = displayed.opacity }
+      if plane.outline.animation(forKey: "fold.opacity") != nil,
+        let displayed = plane.outline.presentation() { plane.outline.opacity = displayed.opacity }
+      if plane.id >= 0 { plane.outline.path = outline(for: plane, transform: plane.layer.transform) }
     }
     if refresh {
       snapshot = frame
@@ -169,6 +194,8 @@ final class Stage: NSView {
       folded = m.displayedFolded
       build(frame)
     }
+    // Keep the same scale and depth origin for an in-place fold.
+    if reset || (refresh && !keepCamera) { fitDepth = maxDepth }
     if geometry { project(restyle: true) }
     if animateFold { animateFolding(from: previousPlanes, in: frame) }
     if repaint && !geometry { style() }
@@ -234,7 +261,7 @@ final class Stage: NSView {
       if let prior = old[plane.id] {
         let transform = prior.layer.transform
         move(plane.layer, from: transform, to: plane.transform)
-        if let path = prior.outline.path,
+        if !CATransform3DEqualToTransform(transform, plane.transform), let path = prior.outline.path,
           let destination = plane.outline.path
         {
           animate(plane.outline, key: "path", from: path, to: destination)
@@ -304,9 +331,8 @@ final class Stage: NSView {
     // complete group. Framework-only paint belongs to the nearest visible row.
     planes.append(Plane(id: -1, rect: crop, depth: 0, layer: back))
     let included = Set(ids)
-    // Fold-all also marks leaves. Only rows with visible descendants can
-    // represent a group. A leaf never owns the flattened pixels above it.
-    var branches = Set<Int>()
+    // Only rows with visible descendants can represent a collapsed group.
+    branches.removeAll(keepingCapacity: true)
     for (id, next) in zip(ids, ids.dropFirst()) where next < frame.nodes[id].end {
       branches.insert(id)
     }
@@ -594,13 +620,14 @@ final class Stage: NSView {
     let y = q.act([0, 1, 0])
     let z = q.act([0, 0, 1])
     let gap = spatial ? spacing : 0
-    let extent = CGFloat(maxDepth) * gap
+    let extent = CGFloat(fitDepth) * gap
     let width = max(crop.width, crop.width * 0.72 + extent * 0.72)
     scale = max(
       0.001,
       min((bounds.width - 72) / width, (bounds.height - 72) / (crop.height + extent * 0.15)) * zoom)
     // Keep the entire stack in front of the camera, even at maximum spacing.
-    let radius = hypot(hypot(crop.width, crop.height), extent) / 2
+    let farthest = max(extent / 2, CGFloat(maxDepth) * gap - extent / 2)
+    let radius = hypot(hypot(crop.width, crop.height) / 2, farthest)
     let inverseDistance: CGFloat = spatial ? 1 / max(3400, radius * 3) : 0
     let center = CGPoint(x: bounds.midX + pan.x, y: bounds.midY + pan.y)
     let xW = -x.z * inverseDistance
@@ -670,12 +697,7 @@ final class Stage: NSView {
   func hits(_ point: CGPoint) -> [Int] {
     let matches = planes.filter { p in
       guard p.id >= 0 else { return false }
-      var displayed = p
-      if p.layer.animation(forKey: "fold.transform") != nil,
-        let transform = p.layer.presentation()?.transform
-      {
-        displayed.transform = transform
-      }
+      let displayed = p.displayed
       guard let local = displayed.unproject(point) else { return false }
       let screen = CGPoint(x: local.x + p.rect.minX, y: local.y + p.rect.minY)
       if p.layoutMarker {
@@ -710,6 +732,14 @@ final class Stage: NSView {
   }
   override func mouseExited(with event: NSEvent) { model?.hovered = nil }
   override func mouseDown(with event: NSEvent) {
+    // Stop the single-click timer on the second press, even if release is delayed.
+    pendingPick?.invalidate()
+    pendingPick = nil
+    if event.buttonNumber != 0 || !event.clickCount.isMultiple(of: 2) {
+      commandTarget = nil
+      regionHit = nil
+      openedRegion = false
+    }
     window?.makeFirstResponder(self)
     dragStart = point(event)
     previous = dragStart
@@ -727,7 +757,8 @@ final class Stage: NSView {
   }
   override func mouseDragged(with event: NSEvent) {
     let p = point(event)
-    if !didDrag && hypot(p.x - dragStart.x, p.y - dragStart.y) < 3 { return }
+    let threshold: CGFloat = event.modifierFlags.contains(.command) ? 5 : 3
+    if !didDrag && hypot(p.x - dragStart.x, p.y - dragStart.y) < threshold { return }
     didDrag = true
     let dx = p.x - previous.x
     let dy = p.y - previous.y
@@ -740,26 +771,86 @@ final class Stage: NSView {
       rotate(dx, dy)
     }
   }
+  private func descendant(at location: CGPoint, in group: Int, model: Inspector) -> Int? {
+    guard let frame = snapshot, folded.contains(group),
+      let plane = planes.first(where: { $0.id == group }),
+      let local = plane.displayed.unproject(location) else { return nil }
+    let source = CGPoint(x: local.x + plane.rect.minX, y: local.y + plane.rect.minY)
+    return ids.last { id in
+      id > group && id < frame.nodes[group].end && !model.isHidden(id)
+        && frame.nodes[id].contains(source)
+    }
+  }
+
+  // Keep the first hit while distinguishing a Command pick from a double-click.
+  private func deferPick(_ id: Int, target: Int, region: Bool = false) {
+    commandTarget = target
+    regionHit = region ? id : nil
+    pendingPick = Timer.scheduledTimer(
+      withTimeInterval: NSEvent.doubleClickInterval, repeats: false
+    ) { [weak self] _ in
+      guard let self, let m = self.model else { return }
+      self.pendingPick = nil
+      self.commandTarget = nil
+      self.regionHit = nil
+      guard m.snapshot === self.snapshot, !m.measure, m.displayedFolded == self.folded,
+        m.selected == self.active else { return }
+      if region { m.revealRegion(id, in: target) } else { m.choose(id, fromStage: true) }
+    }
+  }
+
   override func mouseUp(with event: NSEvent) {
     guard !didDrag, let m = model else { return }
     if m.spaceDown { return }
     let location = point(event)
-    if event.modifierFlags.contains(.command), let frame = snapshot,
-      let group = hits(location).first(where: { folded.contains($0) }),
-      let plane = planes.first(where: { $0.id == group }), let local = plane.unproject(location)
-    {
-      // Hit-test hidden descendants in the collapsed group's coordinates
-      // without moving the camera or exploding the group under the pointer.
-      let source = CGPoint(x: local.x + plane.rect.minX, y: local.y + plane.rect.minY)
-      if let id = ids.last(where: { id in
-        id > group && id < frame.nodes[group].end && !m.isHidden(id)
-          && frame.nodes[id].contains(source)
-      }) {
-        m.choose(id, fromStage: true)
+    let double = event.clickCount > 0 && event.clickCount.isMultiple(of: 2) && !m.measure
+    if double && openedRegion {
+      openedRegion = false
+      return
+    }
+    let choices = hits(location)
+    let command = event.modifierFlags.contains(.command) || commandTarget != nil
+    if double, let target = commandTarget {
+      commandTarget = nil
+      if folded.contains(target), !m.doubleFocus {
+        m.revealRegion(regionHit ?? target, in: target)
+      } else {
+        m.commandDoubleClick(target)
+      }
+      regionHit = nil
+      return
+    }
+    // Resolve the pointer in the frontmost group's own coordinates. Never
+    // drill into a collapsed plane behind an already visible foreground hit.
+    if let group = choices.first, folded.contains(group), branches.contains(group) {
+      let child = descendant(at: location, in: group, model: m)
+      if double && !m.doubleFocus {
+        // In padding, expose the group's direct children but no deeper branches.
+        m.revealRegion(child ?? group, in: group)
+        return
+      }
+      if let child, command && !double {
+        if m.measure {
+          m.choose(child, fromStage: true)
+        } else {
+          deferPick(child, target: group, region: true)
+        }
+        return
+      }
+      if let child, !m.measure && !m.doubleFocus {
+        m.revealRegion(child, in: group)
+        openedRegion = true
         return
       }
     }
-    let choices = hits(location)
+    if command && !m.measure {
+      let hit = m.doubleFocus ? choices.first : choices.first(where: branches.contains) ?? choices.first
+      if double, let hit {
+        m.commandDoubleClick(hit)
+        return
+      }
+      commandTarget = hit
+    }
     guard var id = choices.first else {
       lastCandidates = []
       m.clearSelection()
@@ -771,7 +862,9 @@ final class Stage: NSView {
       id = choices[(i + 1) % choices.count]
     }
     lastCandidates = choices
-    if event.clickCount == 2 && !m.measure {
+    if let commandTarget {
+      deferPick(id, target: commandTarget)
+    } else if event.clickCount == 2 && !m.measure {
       m.doubleClick(active ?? id)
     } else {
       m.choose(id, fromStage: true)

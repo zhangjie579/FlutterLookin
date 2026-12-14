@@ -400,6 +400,17 @@ final class Inspector: ObservableObject {
   private(set) var displayedFolded = Set<Int>()
   @Published var hidden = Set<Int>()
   private(set) var treeRevision = 0
+  private(set) var inPlaceFoldRevision: Int?
+
+  func commandDoubleClick(_ id: Int) {
+    // The hit is already visible. Revealing it would scroll the tree and
+    // can expand ancestors before the double-click toggles its target.
+    choose(id)
+    let before = treeRevision
+    doubleClick(id)
+    if !doubleFocus && treeRevision != before { inPlaceFoldRevision = treeRevision }
+  }
+
   @Published var rows = [TreeRow]()
   @Published var visible = [Int]()
   @Published var spatial = true
@@ -513,25 +524,36 @@ final class Inspector: ObservableObject {
     validateMeasurement()
   }
 
-  private func foldDeepBranches() {
-    folded = Set(rows.lazy.filter { $0.branch && $0.depth >= 2 }.map(\.id))
+  // Hide descendants behind a single boundary. Marking every descendant
+  // folded would force the user to reopen each Flutter wrapper separately.
+  func foldBranches(atDepth depth: Int) {
+    folded = Set(rows.lazy.filter { $0.branch && $0.depth == depth }.map(\.id))
   }
 
-  func expandOneLevel(_ id: Int) {
-    guard let frame = snapshot, let start = visible.firstIndex(of: id) else { return }
+  // The visible IDs are in preorder, with filtered wrappers omitted. Fold
+  // only the first branch off each side of the hit path, leaving the state
+  // below it and everything outside the original group untouched.
+  func revealRegion(_ id: Int, in group: Int) {
+    guard let frame = snapshot, displayedFolded.contains(group),
+      let start = visible.firstIndex(of: group), id >= group, id < frame.nodes[group].end
+    else { return }
+    let ancestors = Set(frame.path(id).dropLast()).union([group])
     var next = folded
-    next.remove(id)
-    var index = start + 1
-    while index < visible.count && visible[index] < frame.nodes[id].end {
-      let child = visible[index]
-      let end = frame.nodes[child].end
-      index += 1
-      if index < visible.count && visible[index] < end {
-        next.insert(child)
-        while index < visible.count && visible[index] < end { index += 1 }
+    var skip = group
+    for i in start..<visible.count {
+      let node = visible[i]
+      if node >= frame.nodes[group].end { break }
+      if node < skip { continue }
+      if ancestors.contains(node) {
+        next.remove(node)
+      } else {
+        skip = frame.nodes[node].end
+        if i + 1 < visible.count && visible[i + 1] < skip { next.insert(node) }
       }
     }
     folded = next
+    inPlaceFoldRevision = treeRevision
+    choose(id, fromStage: true)
   }
 
   func clearSelection() {
@@ -585,7 +607,7 @@ final class Inspector: ObservableObject {
     search = ""
     if id != nil {
       folded = []
-      foldDeepBranches()
+      foldBranches(atDepth: 2)
     } else if let previous = beforeFocus {
       folded = previous
       beforeFocus = nil
@@ -644,7 +666,7 @@ final class Inspector: ObservableObject {
       if !rows[next].expandedForSearch { folded.insert(rows[next].id) }
     case 124:
       if row.branch && !row.expandedForSearch && folded.contains(row.id) {
-        expandOneLevel(row.id)
+        folded.remove(row.id)
         return
       }
       next += 1
@@ -691,7 +713,7 @@ final class Inspector: ObservableObject {
     installing = false
     if !frame.tracked && !frame.nodes.contains(where: { $0.rect != nil }) { local = false }
     rebuild()
-    if !same { foldDeepBranches() }
+    if !same { foldBranches(atDepth: 2) }
     if !keepDeselected {
       selected = previous.flatMap { visible.contains($0) ? $0 : nil } ?? rows.first?.id
       if measure {
