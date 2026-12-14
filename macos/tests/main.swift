@@ -272,6 +272,34 @@ m.foldBranches(atDepth: 0)
 m.revealRegion(0, in: 0)
 precondition(m.rows.map(\.id) == [0, 1, 6, 11] && m.folded == [1, 6, 11])
 print("PASS: picking one card exposes only its image path and preserves adjacent branches")
+
+var largeTree = obj
+largeTree["nodes"] = (0..<320).map { id -> JSON in
+  var node: JSON = [
+    "name": id == 1 ? "ColoredBox" : "Widget", "parent": id == 0 ? -1 : 0,
+    "local": false, "rect": [0, 0, 80, 100],
+  ]
+  if id == 1 { node["fill"] = 0xffff_0000 }
+  return node
+}
+m.install(try! Snapshot(JSONSerialization.data(withJSONObject: largeTree)), offline: true)
+m.spatial = true
+m.folded = []
+step()
+m.folded = [0]
+canvas.update(m)
+precondition(canvas.drawnCount == 1 && foldingLayers("fold.transform").isEmpty)
+m.hidden = [1]
+canvas.update(m)
+step()
+precondition(!canvas.hasContent(0))
+m.hidden = []
+canvas.update(m)
+let textureDeadline = Date(timeIntervalSinceNow: 2)
+while !canvas.hasContent(0) && Date() < textureDeadline { step() }
+precondition(canvas.hasContent(0))
+print("PASS: large folds apply immediately and only show the current group's pixels")
+
 let frame = try! Snapshot(data)
 m.install(frame)
 m.folded = []

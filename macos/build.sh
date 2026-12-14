@@ -21,7 +21,9 @@ for n in 16 32 128 256 512; do
     sips -z "$((n*scale))" "$((n*scale))" "$tmp/icon.png" --out "$tmp/$name.iconset/icon_${n}x${n}$suffix.png" >/dev/null
   done
 done
-iconutil -c icns "$tmp/$name.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+if ! iconutil -c icns "$tmp/$name.iconset" -o "$app/Contents/Resources/AppIcon.icns"; then
+  git show HEAD:dist/$name.app/Contents/Resources/AppIcon.icns > "$app/Contents/Resources/AppIcon.icns"
+fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -40,7 +42,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
+codesign --force -s - "$app/Contents/MacOS/$name"
 codesign --force -s - "$app"
+codesign --verify --strict --all-architectures "$app"
+rm -rf "dist/$name.app"
 ditto "$app" "dist/$name.app"
-codesign --verify --strict "dist/$name.app"
+codesign --verify --strict --all-architectures "dist/$name.app"
 ditto -c -k --keepParent "dist/$name.app" "dist/$name.zip"
+unzip -tq "dist/$name.zip"

@@ -16,8 +16,12 @@ final class Stage: NSView {
     let rect: CGRect
     let depth: Int
     let layer: CALayer
+    let surface = CALayer()
     var layoutMarker = false
-    var hasContent = false
+    var hasContent: Bool {
+      surface.contents != nil || surface.backgroundColor != nil
+        || !(surface.sublayers ?? []).isEmpty
+    }
     var glyphs = false
     let tint = CALayer()
     let outline = CAShapeLayer()
@@ -61,8 +65,16 @@ final class Stage: NSView {
   private weak var model: Inspector?
   private var snapshot: Snapshot?
   private var planes = [Plane]()
+  private let textureQueue: OperationQueue = {
+    let queue = OperationQueue()
+    queue.qualityOfService = .userInitiated
+    queue.maxConcurrentOperationCount = 1
+    return queue
+  }()
+  private var textureRender: Operation?
   private var departingPlanes = [Plane]()
   private var foldGeneration = 0
+  private static let animatedPlaneLimit = 256
   private var ids = [Int](), hiddenIDs = Set<Int>()
   private var focus: Int?
   private var branches = Set<Int>()
@@ -106,6 +118,7 @@ final class Stage: NSView {
     layer?.addSublayer(rulers)
   }
   required init?(coder: NSCoder) { fatalError() }
+  deinit { textureRender?.cancel() }
   override func layout() {
     super.layout()
     if fitted != bounds.size { project() }
@@ -139,6 +152,7 @@ final class Stage: NSView {
       && ids == m.visible && hiddenIDs == m.hidden && focus == m.focus && folded != m.displayedFolded
     let keepCamera = folding && m.inPlaceFoldRevision == m.treeRevision
     let animateFold = folding && !keepCamera
+      && planes.count + departingPlanes.count <= Self.animatedPlaneLimit
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     let previousPlanes = animateFold ? planes + departingPlanes : []
     if geometry || m.measure || active != m.selected {
@@ -197,7 +211,11 @@ final class Stage: NSView {
     // Keep the same scale and depth origin for an in-place fold.
     if reset || (refresh && !keepCamera) { fitDepth = maxDepth }
     if geometry { project(restyle: true) }
-    if animateFold { animateFolding(from: previousPlanes, in: frame) }
+    // Full-tree transitions can otherwise send thousands of keyframes and
+    // layers to Core Animation in the same event as the tree update.
+    if animateFold && previousPlanes.count + planes.count <= Self.animatedPlaneLimit {
+      animateFolding(from: previousPlanes, in: frame)
+    }
     if repaint && !geometry { style() }
     CATransaction.commit()
   }
@@ -317,6 +335,8 @@ final class Stage: NSView {
   }
 
   private func build(_ frame: Snapshot) {
+    textureRender?.cancel()
+    textureRender = nil
     clearDepartures()
     for plane in planes {
       plane.layer.removeFromSuperlayer()
@@ -398,6 +418,7 @@ final class Stage: NSView {
       }
     }
     let flat = !spatial && hiddenIDs.isEmpty && focus == nil
+    var textureRequests = [TextureRequest]()
     for index in planes.indices {
       let p = planes[index]
       let tile = p.layer
@@ -406,7 +427,7 @@ final class Stage: NSView {
       tile.bounds = CGRect(origin: .zero, size: p.rect.size)
       tile.anchorPoint = .zero
       tile.position = .zero
-      let surface = CALayer()
+      let surface = p.surface
       surface.frame = tile.bounds
       surface.masksToBounds = true
       if p.layoutMarker {
@@ -427,9 +448,9 @@ final class Stage: NSView {
       } else if flat {
         if p.id == -1 { group(surface, p.rect, frame) }
       } else if p.collapsed || (p.id >= 0 && frame.nodes[p.id].name == "Tab" && !p.expanded) {
-        surface.contents = frame.groupImage(p.id, hiding: hiddenIDs)
+        textureRequests.append(TextureRequest(id: p.id, surface: surface, group: true))
       } else if p.glyphs && p.paints.isEmpty && !p.expanded {
-        surface.contents = frame.isolatedGlyphs(p.id)
+        textureRequests.append(TextureRequest(id: p.id, surface: surface, group: false))
       } else if (!p.expanded && p.paints.isEmpty && p.id >= 0 && canCropLeaf(frame.nodes[p.id]))
         || (p.id == -1 && planes.count == 1 && hiddenIDs.isEmpty)
       {
@@ -455,9 +476,6 @@ final class Stage: NSView {
           }
         }
       }
-      planes[index].hasContent =
-        surface.contents != nil || surface.backgroundColor != nil
-        || !(surface.sublayers ?? []).isEmpty
       tile.addSublayer(surface)
       // Keep the tint at the selected plane's depth. Foreground siblings
       // occlude it just as they occlude the underlying widget.
@@ -502,6 +520,39 @@ final class Stage: NSView {
     }
     layer?.addSublayer(rulers)
     drawnCount = planes.filter { $0.id >= 0 }.count
+    loadTextures(textureRequests, from: frame, hiding: hiddenIDs)
+  }
+
+  private struct TextureRequest {
+    let id: Int
+    // The worker passes the destination through. Only the main queue mutates it.
+    let surface: CALayer
+    let group: Bool
+  }
+
+  private func loadTextures(_ requests: [TextureRequest], from frame: Snapshot, hiding hidden: Set<Int>) {
+    guard !requests.isEmpty else { return }
+    let operation = BlockOperation()
+    operation.addExecutionBlock { [weak self, weak operation] in
+      guard let operation else { return }
+      for request in requests {
+        guard !operation.isCancelled else { return }
+        let image = request.group
+          ? frame.groupImage(request.id, hiding: hidden)
+          : frame.isolatedGlyphs(request.id)
+        guard let image else { continue }
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !operation.isCancelled else { return }
+          CATransaction.begin()
+          CATransaction.setDisableActions(true)
+          request.surface.contents = image
+          if request.id == (self.target ?? self.hover) { self.style() }
+          CATransaction.commit()
+        }
+      }
+    }
+    textureRender = operation
+    textureQueue.addOperation(operation)
   }
 
   private func isText(_ n: WidgetNode) -> Bool {
@@ -592,7 +643,7 @@ final class Stage: NSView {
       p.outline.isHidden = !emphasized && !borders && textures
       p.outline.lineWidth = emphasized ? 1.8 : 0.9
       let alpha = selected ? selectedAlpha[contrast] : over ? hoveredAlpha[contrast] : 0
-      let allowsHoverFill = p.id >= 0 && !p.glyphs && (p.hasContent || !spatial)
+      let allowsHoverFill = over && p.id >= 0 && !p.glyphs && (!spatial || p.hasContent)
         && !(spatial && p.shape != nil)
         && !(spatial && ["Container", "DecoratedBox", "Image", "RawImage"].contains(
           snapshot?.nodes[p.id].name ?? ""))
