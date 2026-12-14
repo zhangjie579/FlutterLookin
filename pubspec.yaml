@@ -1,5 +1,5 @@
 name: FlutterLookin
-description: Read-only Flutter snapshot inspector for Android debug builds.
+description: Read-only Flutter snapshot inspector for Android and iOS apps.
 version: 0.1.0
 publish_to: none
 environment:

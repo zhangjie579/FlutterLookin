@@ -68,7 +68,7 @@ void main() {
 
 在 `runApp()` 后调用 `FlutterLookin.start()` 可以额外启动 Dart HTTP 服务，默认端口为 `47175`。请求的端口被占用时，服务会自动改用系统分配的空闲端口，并在日志中输出实际会话地址。Android 上，FlutterLookin 优先连接原生服务。如果只发现 Dart 服务或原生服务首次采集失败，客户端会尝试已发现的 Dart 入口。要指定入口，请点击“输入链接”并粘贴日志中的完整 HTTP 地址。
 
-Android 的 Dart HTTP 服务默认仍通过原生协调器采集。使用 `FlutterLookin.start(dartOnly: true)` 可以强制纯 Dart 采集。`await FlutterLookin.stop()` 只关闭当前 Dart HTTP 服务。默认仅在 Debug 启用；显式传入 `enabled: true` 可以允许其他构建启动 Dart 入口，实际采集能力见下方“构建模式与风险”。
+Android Debug 的 Dart HTTP 服务默认仍通过原生协调器采集。使用 `FlutterLookin.start(dartOnly: true)` 可以强制纯 Dart 采集。`await FlutterLookin.stop()` 只关闭当前 Dart HTTP 服务。默认仅在 Debug 启用；显式传入 `enabled: true` 可以允许其他构建启动 Dart 入口，实际采集能力见下方“构建模式与风险”。
 
 ## 工作原理
 
@@ -81,9 +81,9 @@ Android 的 Dart HTTP 服务默认仍通过原生协调器采集。使用 `Flutt
 
 ## 构建模式与风险
 
-### 在 Profile 包中检查页面
+### 在 Profile 和 Release 包中检查页面
 
-插件默认在 Debug 启用。Profile 可以显式启用纯 Dart 采集。用一个全屏 `RepaintBoundary` 包裹原来的根组件，并把同一个 `GlobalKey` 传给插件。截图使用 Flutter 的 `RenderRepaintBoundary.toImage()`，因此不依赖仅在 Debug 可用的 `debugLayer`。
+插件默认只在 Debug 启用。以下内测示例通过 `enabled: true` 在所有模式开启服务。Profile 和 Release 使用纯 Dart 采集。用一个全屏 `RepaintBoundary` 包裹原来的根组件，并把同一个 `GlobalKey` 传给插件。截图使用 Flutter 的 `RenderRepaintBoundary.toImage()`，因此不依赖仅在 Debug 可用的 `debugLayer`。
 
 ```dart
 import 'package:flutter/foundation.dart';
@@ -91,7 +91,7 @@ import 'package:flutter/widgets.dart';
 import 'package:FlutterLookin/FlutterLookin.dart';
 
 void main() {
-  final screenshotKey = kProfileMode ? GlobalKey() : null;
+  final screenshotKey = kProfileMode || kReleaseMode ? GlobalKey() : null;
   const app = MyApp();
   runApp(
     screenshotKey == null
@@ -99,7 +99,7 @@ void main() {
         : RepaintBoundary(key: screenshotKey, child: app),
   );
   FlutterLookin.start(
-    enabled: kDebugMode || kProfileMode,
+    enabled: true,
     screenshotKey: screenshotKey,
   );
 }
@@ -109,9 +109,17 @@ void main() {
 - **iOS** 用 `flutter run --profile` 在真机启动。允许本地网络访问后，在 Mac 端选择对应的 VM Service 会话。只使用 VM Service 时也可调用 `FlutterLookin.registerWith(enabled: kProfileMode || kDebugMode, screenshotKey: screenshotKey)`，省略 HTTP 入口。
 - Profile 支持当前 Isolate 的 Widget 树、截图、点选和图层预览。源码位置和诊断属性取决于 Flutter 构建保留的数据。Android 的多 Engine 切换、原生遮挡检测和 PlatformView 合成仍由 Debug 原生服务提供。
 
-本仓库的 `example/lib/main.dart` 已配置 Profile 接入。Release 不在支持范围内，上述示例在 Release 不会启用服务。
+#### Release 内测包
 
-代码审查中需要注意：
+本仓库的 `example/lib/main.dart` 已按上例接入。进入 `example`，运行 `flutter run --release` 或 `flutter build apk --release`，无需额外编译参数。仅希望在 Release 开启 HTTP 服务时可传 `enabled: kReleaseMode`。**正式上架时请移除该调用或改用 `enabled: kDebugMode || kProfileMode`**，避免暴露界面内容。
+
+Release 需要调用 `FlutterLookin.start`，单独调用 `registerWith` 无效。服务仅监听设备回环地址，使用日志中以 `PickView • http://127.0.0.1` 开头的完整地址（含随机路径）。
+
+- Android 宿主需要在主 Manifest 或 `android/app/src/release/AndroidManifest.xml` 中声明 `<uses-permission android:name="android.permission.INTERNET"/>`。在 Mac 端选择 ADB 设备，或按日志提示执行 `adb forward` 后输入完整地址。
+- iPhone 真机使用日志中的 `iproxy` 命令转发实际端口，再在 Mac 端“输入链接”中粘贴完整地址。Release 没有 VM Service 调试会话。
+- 可采集当前 Isolate 的 Widget 树、文字、布局、截图和图层预览。Release 不采集 Inspector 源码位置和调试属性。使用 `--obfuscate` 会影响类型名和按名称筛选根节点。Android 原生协调器仍仅限 Debug。
+
+#### 使用注意事项
 
 - 本项目没有通过反射调用 Flutter 的下划线私有成员，也没有使用 Android 隐藏 API。它使用了 **公开但仅供调试或可能变化的接口**，包括 `debugVisitOnstageChildren`、`debugLayer`、`WidgetInspectorService`、VM Service Inspector 扩展，以及 Android Embedding 的 `FlutterJNI.getVMServiceUri()` / `isolateServiceId`。升级 Flutter 时要重新验证兼容性。
 - 检查端口虽然只监听回环地址，并要求随机路径，ADB / `iproxy` 转发后本机其他进程仍可能访问；日志、快照和导出的 JSON 会暴露当前页面文字、诊断属性与源码路径。仅在可信设备和开发环境使用，不要分享会话地址或快照。
@@ -208,7 +216,7 @@ flutter run --debug
 
 使用 Android Embedding v2，示例环境为 Flutter 3.38.6、compileSdk 36、minSdk 24、JDK 17 及以上。Android 工程应启用 Kotlin 和 Android Library 插件，可参考 example/android/settings.gradle.kts。对自行关闭插件自动注册的 Engine，要确保宿主调用标准 GeneratedPluginRegistrant。已由 Flutter 加载插件的项目无需重复添加 Gradle 依赖。
 
-**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView，再读取对应 FlutterEngine 和 Isolate，使用 WebSocket 调用 VM Service 的 ext.pickview.layout。Flutter 自动注册扩展，通过 WidgetInspectorService、Element 和 RenderObject 采集布局。若调试器独占 VM 连接则使用同一引擎的 MethodChannel。截图来自 FlutterRenderer 与合成层。Release 库不包含服务端、Provider 或检查面板。
+**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView，再读取对应 FlutterEngine 和 Isolate，使用 WebSocket 调用 VM Service 的 ext.pickview.layout。Flutter 自动注册扩展，通过 WidgetInspectorService、Element 和 RenderObject 采集布局。若调试器独占 VM 连接则使用同一引擎的 MethodChannel。截图来自 FlutterRenderer 与合成层。Release 不包含 Android 原生服务、Provider 或原生面板资源。显式开启的 Dart HTTP 服务自带网页面板。
 
 **Dart HTTP 入口**的初始化代码见上方“快速接入 → 2B”。
 
@@ -239,7 +247,7 @@ dependencies {
 - **PlatformView**。保留 Flutter 的 AndroidView 等组件和可采集的原生像素。已验证普通 TextView。独立 SurfaceView、视频、地图、受保护内容和仅支持硬件 Canvas 的视图可能缺图。不会展开原生子树。
 - **预览**。默认只看项目组件。重复点击可轮换重叠区域，底部路径可回到祖先。Mac 应用在本地隐藏子树和选取区域，设备界面保持原状。快照按需刷新，布局与截图可能在动画中有一帧偏差。
 
-服务只用于可信的本地 Debug 环境。会话地址可读取界面、文字、诊断值和源码路径，请勿分享日志。FlutterLookin 不加载网页，也不需要原 iOS PickView Mac 协议。
+服务仅用于可信的本地调试和内测环境。会话地址可读取界面、文字、诊断值和源码路径，请勿分享日志。FlutterLookin 不加载网页，也不需要原 iOS PickView Mac 协议。
 
 ## 构建和验证
 

@@ -4,10 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'native.dart' as demo;
 
 void main() {
-  final screenshotKey = kProfileMode ? GlobalKey() : null;
+  final screenshotKey = kProfileMode || kReleaseMode ? GlobalKey() : null;
   demo.main(screenshotKey: screenshotKey);
-  FlutterLookin.start(
-    enabled: kDebugMode || kProfileMode,
-    screenshotKey: screenshotKey,
-  );
+  FlutterLookin.start(enabled: true, screenshotKey: screenshotKey);
 }

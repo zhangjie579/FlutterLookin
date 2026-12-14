@@ -21,12 +21,13 @@ abstract final class FlutterLookin {
 
   /// Called by Flutter's generated Dart plugin registrant in each engine.
   /// Pass [enabled] explicitly to opt in outside Debug builds.
-  /// In Profile, pass the [screenshotKey] of a root [RepaintBoundary].
+  /// Release has no VM Service. Use [start] instead.
   static void registerWith({
     bool enabled = kDebugMode,
     GlobalKey? screenshotKey,
   }) {
-    if (!enabled ||
+    if (kReleaseMode ||
+        !enabled ||
         !(Platform.isAndroid || Platform.isIOS) ||
         ui.RootIsolateToken.instance == null)
       return;
@@ -108,10 +109,9 @@ abstract final class FlutterLookin {
     );
   }
 
-  /// Optional legacy Dart HTTP endpoint. One endpoint can inspect all
-  /// foreground engines through the Android coordinator.
-  /// Pass [enabled] explicitly to opt in outside Debug builds.
-  /// In Profile, pass the [screenshotKey] of a root [RepaintBoundary].
+  /// Starts the loopback HTTP endpoint. Profile and opted-in Release
+  /// builds require the [screenshotKey] of a full-screen [RepaintBoundary].
+  /// Pass enabled: true only in trusted builds that may expose UI data.
   static Future<void> start({
     int port = 47175,
     bool dartOnly = false,
@@ -120,10 +120,17 @@ abstract final class FlutterLookin {
   }) async {
     if (!enabled || !(Platform.isAndroid || Platform.isIOS) || _server != null)
       return;
-    registerWith(enabled: enabled, screenshotKey: screenshotKey);
+    if (kReleaseMode) {
+      if (screenshotKey == null) {
+        throw ArgumentError.notNull('screenshotKey');
+      }
+      _screenshotKey = screenshotKey;
+    } else {
+      registerWith(enabled: enabled, screenshotKey: screenshotKey);
+    }
     final pending = _server = serve(
       port,
-      Platform.isIOS || dartOnly || kProfileMode ? _dartOnly : _snapshot,
+      !kDebugMode || Platform.isIOS || dartOnly ? _dartOnly : _snapshot,
     );
     try {
       final server = await pending;

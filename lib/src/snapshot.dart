@@ -17,6 +17,7 @@ String _elementIdentity(Element element) {
 }
 
 Map<String, String> _properties(Diagnosticable item) {
+  if (kReleaseMode) return const {};
   final result = <String, String>{};
   try {
     for (final p in item.toDiagnosticsNode().getProperties()) {
@@ -123,15 +124,19 @@ Future<Map<String, Object?>> capture({
       boundary.owner == view.owner &&
       boundary.hasSize &&
       boundary.size == view.size;
-  final layer = includeImage && !useBoundary ? view.debugLayer : null;
+  final layer = kDebugMode && includeImage && !useBoundary
+      ? view.debugLayer
+      : null;
   if (includeImage && !useBoundary && layer is! OffsetLayer) {
     throw StateError(
-      '无法获取截图，请确认首帧已绘制；Profile 需要全屏 RepaintBoundary 的 screenshotKey',
+      '无法获取截图，请确认首帧已绘制；Profile 和 Release 需要全屏 RepaintBoundary 的 screenshotKey',
     );
   }
-  final delegate = InspectorSerializationDelegate(
-    service: WidgetInspectorService.instance,
-  );
+  final delegate = kReleaseMode
+      ? null
+      : InspectorSerializationDelegate(
+          service: WidgetInspectorService.instance,
+        );
   final atlas = includeLayers
       ? LayerAtlas(view.flutterView.devicePixelRatio)
       : null;
@@ -150,15 +155,17 @@ Future<Map<String, Object?>> capture({
     }
     final id = nodes.length;
     final widget = element.widget;
-    final meta = delegate.additionalNodeProperties(element.toDiagnosticsNode());
+    final meta = delegate?.additionalNodeProperties(
+      element.toDiagnosticsNode(),
+    );
     final node = <String, Object?>{
       'parent': parent,
       'elementId': _elementIdentity(element),
       'name': widget.runtimeType.toString(),
       'key': widget.key?.toString(),
       'element': element.runtimeType.toString(),
-      'source': meta['creationLocation'],
-      'local': meta['createdByLocalProject'] == true,
+      'source': meta?['creationLocation'],
+      'local': meta?['createdByLocalProject'] == true,
       'props': _properties(widget),
       if (widget is Text) 'text': widget.data ?? widget.textSpan?.toPlainText(),
     };
