@@ -66,7 +66,7 @@ void main() {
 
 ### 2C. iOS 原生宿主安装与注册
 
-`ios/FlutterLookin.podspec` 属于 FlutterLookin 插件，用于安装 Objective-C 实现 `ios/Classes/FlutterLookinPlugin.h` 和 `FlutterLookinPlugin.m`。该原生类负责 Release 的 Bonjour HTTP 广播，Dart 通过 `dev.pickview/discovery` MethodChannel 调用。Debug / Profile 不调用此广播，继续使用原来的 VM Service 连接方式。
+根目录 `FlutterLookin.podspec` 支持原生宿主通过 Git 安装，`ios/FlutterLookin.podspec` 复用该配置并适配 Flutter podhelper 的安装路径。两种入口都安装 Objective-C 实现 `ios/Classes/FlutterLookinPlugin.h` 和 `FlutterLookinPlugin.m`。该原生类负责 Release 的 Bonjour HTTP 广播，Dart 通过 `dev.pickview/discovery` MethodChannel 调用。Debug / Profile 不调用此广播，继续使用原来的 VM Service 连接方式。
 
 以下步骤适用于使用 CocoaPods 的项目。依赖需要先加到 Flutter 应用或 Flutter 模块的 `pubspec.yaml`，不能仅在原生 Podfile 引入此 pod 后就开始采集。组件树、截图和 HTTP 服务仍由 Flutter 中的 Dart 初始化代码提供。
 
@@ -141,9 +141,35 @@ GeneratedPluginRegistrant.register(with: flutterEngine)
 
 如果宿主使用预编译 XCFramework 集成，请在 Flutter 模块更新依赖后，按现有流程重新运行 `flutter build ios-framework` 并更新相应模式的全部 Flutter 框架和插件产物。宿主需要链接、按产物要求嵌入新增的 FlutterLookin 原生框架，同时更新生成的插件注册产物，不能继续使用添加插件之前的旧框架。Info.plist 和 Engine 注册要求相同。
 
+#### 预编译 Flutter 宿主通过 Git 安装原生插件
+
+宿主使用预编译 Flutter 框架时，可在原生 Podfile 的应用 target 中直接声明：
+
+```ruby
+pod "FlutterLookin",
+    :git => "https://github.com/zhangjie579/FlutterLookin",
+    :commit => "<包含根目录 FlutterLookin.podspec 的提交 SHA>",
+    :configurations => $configurations_develop
+```
+
+Git 依赖要求仓库根目录存在 `FlutterLookin.podspec`。原来的 `cdbe940d10636d50dc63233277651826eefd813a` 尚未包含根目录文件，不能用于这种安装方式，需要先提交并推送本次改动，再填入新的完整提交 SHA。宿主的 `$configurations_develop` 应包含需要检查的内测构建配置。
+
+执行宿主项目的 `pod install` 后，在实际运行 Flutter 页面的 Engine 上注册原生插件。以下为 Swift 宿主示例，插件本身使用 Objective-C 实现：
+
+```swift
+import FlutterLookin
+
+if !flutterEngine.hasPlugin("FlutterLookinPlugin"),
+   let registrar = flutterEngine.registrar(forPlugin: "FlutterLookinPlugin") {
+  FlutterLookinPlugin.register(with: registrar)
+}
+```
+
+这是安装原生 Bonjour 广播的方式，Flutter 模块中的 Dart 依赖、`FlutterLookin.start`、全屏截图 key 和宿主 Info.plist 配置仍需保留。原生 pod 本身不采集 Flutter 组件树。若已经通过 `install_all_flutter_pods` 从源码安装该插件，请沿用 podhelper 自动安装方式，避免再声明另一个 Git 来源。Sawa 宿主可按现有 `$enableFlutterDebug` 分支区分这两种安装方式。
+
 #### 确认安装是否生效
 
-- 宿主 `Podfile.lock` 应出现 `FlutterLookin`，生成的插件注册代码应包含 `FlutterLookinPlugin`。
+- 宿主 `Podfile.lock` 应出现 `FlutterLookin`。自动注册方式下，生成的插件注册代码应包含 `FlutterLookinPlugin`；Git 手动接入方式下，由宿主注册到实际 Engine。
 - Release 启动后若日志出现 `MissingPluginException`，检查是否已完整安装原生插件，以及插件是否注册到了实际运行 Dart 的 Engine。
 - 若日志提示缺少 `NSBonjourServices` 或 `NSLocalNetworkUsageDescription`，检查实际宿主 target 的 Info.plist。未完成 Bonjour 配置时 HTTP 服务仍可手动连接。
 

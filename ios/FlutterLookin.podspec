@@ -1,13 +1,5 @@
-Pod::Spec.new do |s|
-  s.name = 'FlutterLookin'
-  s.version = '0.1.0'
-  s.summary = 'FlutterLookin local inspector discovery.'
-  s.description = s.summary
-  s.homepage = 'https://github.com/zhangjie579/FlutterLookin'
-  s.author = { 'FlutterLookin' => 'FlutterLookin' }
-  s.source = { :path => '.' }
+# Flutter podhelper installs from ios/, while direct Git pods use the repo root.
+Pod::Specification.from_file(File.expand_path('../FlutterLookin.podspec', __dir__)).tap do |s|
   s.source_files = 'Classes/**/*.{h,m}'
   s.public_header_files = 'Classes/FlutterLookinPlugin.h'
-  s.dependency 'Flutter'
-  s.platform = :ios, '13.0'
 end
