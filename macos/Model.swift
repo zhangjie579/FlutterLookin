@@ -453,7 +453,7 @@ final class Inspector: ObservableObject {
   private var forward: Forward?
   private var request: URLSessionDataTask?
   private var generation = 0
-  private let queue = DispatchQueue(label: "pickview.load")
+  private let queue = DispatchQueue(label: "flutterlookin.load")
   var node: WidgetNode? { selected.flatMap { snapshot?.nodes[$0] } }
   var viewport: CGRect { focus.flatMap { snapshot?.nodes[$0].rect } ?? snapshot?.bounds ?? .zero }
 
@@ -876,7 +876,7 @@ final class Inspector: ObservableObject {
       } else {
         disconnect()
         status = sessions.isEmpty
-          ? "已找到 \(phone.name)，未发现 VM 会话。Release 请点击“输入链接”粘贴 PickView HTTP 地址"
+          ? "已找到 \(phone.name)，未发现 VM 会话。Release 请点击“输入链接”粘贴 FlutterLookin HTTP 地址"
           : "该设备有多个 VM 会话，请选择具体应用。Release 请点击“输入链接”"
         if sessions.isEmpty && promptForHTTP { manualURL() }
       }
@@ -955,9 +955,9 @@ final class Inspector: ObservableObject {
   }
   func manualURL() {
     let a = NSAlert()
-    a.messageText = "输入 PickView 会话地址"
+    a.messageText = "输入 FlutterLookin 会话地址"
     if let phone = iosDevices[device] {
-      a.informativeText = "请在 \(phone.name) 前台打开已启用 FlutterLookin.start 的应用，粘贴日志中的 PickView • http://127.0.0.1 完整地址。Release 无需 VM 会话。客户端会自动运行 iproxy。已手动转发请选择“本机直连”。"
+      a.informativeText = "请在 \(phone.name) 前台打开已启用 FlutterLookin.start 的应用，粘贴日志中的 FlutterLookin • http://127.0.0.1 完整地址。Release 无需 VM 会话。客户端会自动运行 iproxy。已手动转发请选择“本机直连”。"
     } else {
       a.informativeText = device == direct || iosEndpoints[device] != nil
         ? "粘贴本机或已转发的 HTTP 或 ws:// 地址。需要自动转发 HTTP 时，请先选择 iPhone 设备。"

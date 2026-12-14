@@ -3,7 +3,7 @@ import SwiftUI
 import dnssd
 
 let product = "FlutterLookin"
-let verificationDevice = ProcessInfo.processInfo.environment["PICKVIEW_VERIFY_DEVICE"]
+let verificationDevice = ProcessInfo.processInfo.environment["FLUTTERLOOKIN_VERIFY_DEVICE"]
 
 struct Failure: LocalizedError {
   let message: String
@@ -95,9 +95,9 @@ enum ADB {
     }
     let logs = try run(
       ["-s", device, "logcat", "-d", "-v", "tag"] + filter
-        + ["-s", "PickView:I", "flutter:I"])
+        + ["-s", "FlutterLookin:I", "flutter:I"])
     let urls = candidates(logs, scoped: !filter.isEmpty)
-    guard !urls.isEmpty else { throw Failure("请在前台运行已接入 PickView 的 Debug 应用，或输入完整的会话地址") }
+    guard !urls.isEmpty else { throw Failure("请在前台运行已接入 FlutterLookin 的 Debug 应用，或输入完整的会话地址") }
     return urls
   }
 
@@ -107,10 +107,10 @@ enum ADB {
     for line in logs.split(separator: "\n").reversed() {
       guard let colon = line.firstIndex(of: ":") else { continue }
       let tag = line[..<colon].trimmingCharacters(in: .whitespaces)
-      guard tag == "I/flutter" || tag == "I/PickView" else { continue }
+      guard tag == "I/flutter" || tag == "I/FlutterLookin" else { continue }
       let message = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
       let isDart = tag == "I/flutter"
-      let prefix = isDart ? "PickView • " : ""
+      let prefix = isDart ? "FlutterLookin • " : ""
       guard message.hasPrefix(prefix + "http://127.0.0.1:"),
         let url = try? parseAddress(String(message.dropFirst(prefix.count))),
         scoped || url.port == (isDart ? 47175 : 47176)
@@ -123,7 +123,7 @@ enum ADB {
 
   static func parseAddress(_ input: String) throws -> URL {
     // A Release session can be copied directly from the Xcode console.
-    let text = input.range(of: "PickView • ", options: .backwards).map {
+    let text = input.range(of: "FlutterLookin • ", options: .backwards).map {
       String(input[$0.upperBound...])
     } ?? input
     guard
@@ -132,7 +132,7 @@ enum ADB {
         != nil,
       let url = URL(string: text), let remote = url.port, (1...65535).contains(remote)
     else {
-      throw Failure("请粘贴完整的 PickView HTTP 地址，包含端口、随机路径和末尾的 /")
+      throw Failure("请粘贴完整的 FlutterLookin HTTP 地址，包含端口、随机路径和末尾的 /")
     }
     return url
   }
@@ -193,7 +193,7 @@ struct IOSDevice {
     guard connected == 0,
       let body = try? PropertyListSerialization.data(
         fromPropertyList: [
-          "MessageType": "ListDevices", "ClientVersionString": "PickView", "ProgName": "PickView",
+          "MessageType": "ListDevices", "ClientVersionString": "FlutterLookin", "ProgName": "FlutterLookin",
           "kLibUSBMuxVersion": 3,
         ], format: .xml, options: 0)
     else { return [:] }
@@ -533,7 +533,7 @@ final class IOSDiscovery {
 
 }
 
-// The connection supplies a reachable VM endpoint; capture invokes the PickView extension.
+// The connection supplies a reachable VM endpoint; capture invokes the FlutterLookin extension.
 private typealias RPC = (String, String) async throws -> JSON
 
 private func withVM<T>(
@@ -584,12 +584,12 @@ private func withVM<T>(
       var engines = [String]()
       for item in vm["isolates"] as? [JSON] ?? [] {
         guard let id = item["id"] as? String, let info = try? await rpc("getIsolate", id),
-          (info["extensionRPCs"] as? [String])?.contains("ext.pickview.snapshot") == true
+          (info["extensionRPCs"] as? [String])?.contains("ext.flutterlookin.snapshot") == true
         else { continue }
         engines.append(id)
       }
       guard !engines.isEmpty else {
-        throw Failure("未找到 PickView 扩展，请确认 Debug 应用已接入插件并完成启动")
+        throw Failure("未找到 FlutterLookin 扩展，请确认 Debug 应用已接入插件并完成启动")
       }
       return try await perform(vm, engines, rpc)
     }, onCancel: { socket.cancel() })
@@ -598,9 +598,9 @@ private func withVM<T>(
 func vmSnapshot(_ url: URL, engine: String) async throws -> Snapshot {
   try await withVM(url, timeoutSeconds: 25) { _, engines, rpc in
     guard let id = engine.isEmpty ? engines.first : engines.first(where: { $0 == engine }) else {
-      throw Failure("未找到 PickView 扩展，请确认 Debug 应用已接入插件并完成启动")
+      throw Failure("未找到 FlutterLookin 扩展，请确认 Debug 应用已接入插件并完成启动")
     }
-    var json = try await rpc("ext.pickview.snapshot", id)
+    var json = try await rpc("ext.flutterlookin.snapshot", id)
     json["engine"] = id
     json["engines"] = engines
     return try Snapshot(JSONSerialization.data(withJSONObject: json))

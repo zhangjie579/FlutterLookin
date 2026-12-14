@@ -1,6 +1,6 @@
 const panel = r'''
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<title>PickView · Flutter</title>
+<title>FlutterLookin · Flutter</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#14181f;color:#dce3ed;font:13px system-ui;min-width:930px}
 header,nav,footer{display:flex;align-items:center;gap:10px;padding:0 16px}
@@ -25,7 +25,7 @@ dt{color:#93a3b8;padding-right:8px}dd{margin:0;font:12px/1.5 monospace;user-sele
 label{display:flex;align-items:center;gap:5px}#detail label{margin:14px 16px}#detail h3{border-top:1px solid #303845}
 footer{height:34px;border-top:1px solid #303845;white-space:nowrap;overflow:auto}footer span{cursor:pointer}footer span:hover{color:#59ddc0}
 </style>
-<header><strong><b>◇</b> PickView</strong><small>ANDROID　/　FLUTTER</small>
+<header><strong><b>◇</b> FlutterLookin</strong><small>ANDROID　/　FLUTTER</small>
 <select hidden id="engine" aria-label="Flutter Engine"></select><span style="flex:1"></span><span id="status"></span><button id="refresh">↻　刷新快照</button></header>
 <main><aside><h3>Widget 层级　<small id="count"></small></h3>
 <div style="padding:0 14px 10px"><input id="search" placeholder="搜索组件、Key 或文本"></div>

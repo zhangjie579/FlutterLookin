@@ -23,8 +23,8 @@ abstract final class FlutterLookin {
 
   static bool _registered = false;
   static GlobalKey? _screenshotKey;
-  static const _discovery = MethodChannel('dev.pickview/discovery');
-  static const _channel = MethodChannel('dev.pickview/coordinator');
+  static const _discovery = MethodChannel('dev.flutterlookin/discovery');
+  static const _channel = MethodChannel('dev.flutterlookin/coordinator');
 
   /// Called by Flutter's generated Dart plugin registrant in each engine.
   /// Pass [enabled] explicitly to opt in outside Debug builds.
@@ -46,7 +46,7 @@ abstract final class FlutterLookin {
     // The Android coordinator is packaged only in Debug builds. Flutter's
     // debugBindingType() is also always null when assertions are disabled.
     if (Platform.isAndroid && kDebugMode) Timer.run(_attach);
-    developer.registerExtension('ext.pickview.snapshot', (
+    developer.registerExtension('ext.flutterlookin.snapshot', (
       method,
       params,
     ) async {
@@ -62,7 +62,7 @@ abstract final class FlutterLookin {
       }
     });
 
-    developer.registerExtension('ext.pickview.layout', (method, params) async {
+    developer.registerExtension('ext.flutterlookin.layout', (method, params) async {
       try {
         return developer.ServiceExtensionResponse.result(
           jsonEncode(await _layout()),
@@ -159,12 +159,12 @@ abstract final class FlutterLookin {
       }
       debugPrint(
         Platform.isIOS
-            ? 'PickView • iOS USB: iproxy ${server.port}:${server.port}'
-            : 'PickView • adb forward tcp:${server.port} tcp:${server.port}',
+            ? 'FlutterLookin • iOS USB: iproxy ${server.port}:${server.port}'
+            : 'FlutterLookin • adb forward tcp:${server.port} tcp:${server.port}',
       );
     } catch (error) {
       if (identical(_server, pending)) _server = null;
-      debugPrint('PickView 端口不可用，其他引擎已启动时可共用已有入口。$error');
+      debugPrint('FlutterLookin 端口不可用，其他引擎已启动时可共用已有入口。$error');
     }
   }
 

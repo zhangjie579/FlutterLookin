@@ -8,7 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PACKAGE = 'com.example.pickview_demo'
+PACKAGE = 'com.example.flutterlookin_demo'
 
 
 def adb(*args):
@@ -35,10 +35,10 @@ if __name__ == '__main__':
     adb('shell', 'am', 'start', '-W', '-n', PACKAGE + '/.HybridActivity')
     time.sleep(2)
     pid = adb('shell', 'pidof', PACKAGE)
-    logs = adb('logcat', '-d', '--pid=' + pid, '-s', 'PickView:I')
+    logs = adb('logcat', '-d', '--pid=' + pid, '-s', 'FlutterLookin:I')
     remote = next((match.group(0) for line in reversed(logs.splitlines())
                    if (match := re.search(r'http://127\.0\.0\.1:\d+/[a-f0-9-]+/', line))), None)
-    assert remote, 'PickView native session was not found in the app logs'
+    assert remote, 'FlutterLookin native session was not found in the app logs'
     port = urllib.parse.urlparse(remote).port
     local = adb('forward', 'tcp:0', f'tcp:{port}')
     try:

@@ -26,7 +26,7 @@ Future<HttpServer> serve(
   final path =
       '/${base64Url.encode(List.generate(24, (_) => random.nextInt(256)))}/';
   final address = Uri.http('127.0.0.1:${server.port}', path);
-  debugPrint('PickView • $address');
+  debugPrint('FlutterLookin • $address');
   var busy = false;
   server.listen((request) async {
     final response = request.response;

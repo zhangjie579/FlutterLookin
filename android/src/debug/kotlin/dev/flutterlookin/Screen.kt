@@ -1,4 +1,4 @@
-package dev.pickview
+package dev.flutterlookin
 
 import android.graphics.Bitmap
 import android.graphics.Canvas

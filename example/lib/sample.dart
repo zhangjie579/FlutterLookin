@@ -10,7 +10,7 @@ class _SampleState extends State<Sample> {
   int count = 0;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('PickView / Android')),
+    appBar: AppBar(title: const Text('FlutterLookin / Android')),
     body: Center(
       child: Card(
         child: Padding(

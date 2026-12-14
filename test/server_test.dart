@@ -59,7 +59,7 @@ void main() {
         return utf8.decoder.bind(response).join();
       }
 
-      expect(await request('', 200), contains('PickView'));
+      expect(await request('', 200), contains('FlutterLookin'));
       final info = jsonDecode(await request('info', 200));
       expect(info['service'], 'FlutterLookin');
       expect(info['platform'], Platform.operatingSystem);

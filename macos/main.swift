@@ -1,7 +1,7 @@
 import Cocoa
 import SwiftUI
 
-let testURL = ProcessInfo.processInfo.environment["PICKVIEW_VERIFY_URL"]
+let testURL = ProcessInfo.processInfo.environment["FLUTTERLOOKIN_VERIFY_URL"]
 let checking = verificationDevice != nil || testURL != nil
 
 final class FlutterLookinApp: NSObject, NSApplicationDelegate {
@@ -99,7 +99,7 @@ final class FlutterLookinApp: NSObject, NSApplicationDelegate {
     guard let root = window.contentView else { exit(1) }
     root.layoutSubtreeIfNeeded()
     if let stage = find(root), stage.drawnCount > 0 {
-      if let path = ProcessInfo.processInfo.environment["PICKVIEW_PREVIEW"],
+      if let path = ProcessInfo.processInfo.environment["FLUTTERLOOKIN_PREVIEW"],
         let image = root.bitmapImageRepForCachingDisplay(in: root.bounds)
       {
         root.cacheDisplay(in: root.bounds, to: image)

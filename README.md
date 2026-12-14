@@ -42,7 +42,7 @@ flutter pub get
 
 1. 启动 Android 模拟器，或连接已开启 USB 调试并授权的真机。
 2. 完整构建并运行 Debug 应用：纯 Flutter 工程执行 `flutter run --debug`；混合工程运行 Android 宿主的 Debug 构建，并打开 Flutter 页面。
-3. 在 Mac 打开 `dist/FlutterLookin.app`，刷新设备列表并选择目标设备。客户端会读取 `PickView` 日志中的会话地址并自动建立 ADB 端口转发。
+3. 在 Mac 打开 `dist/FlutterLookin.app`，刷新设备列表并选择目标设备。客户端会读取 `FlutterLookin` 日志中的会话地址并自动建立 ADB 端口转发。
 4. 连接后刷新快照，即可查看当前可见 Flutter 页面。
 
 本仓库示例可直接运行 `cd example`、`flutter pub get`、`flutter run --debug -t lib/native.dart`，验证不调用 Dart 初始化的接入方式。
@@ -62,11 +62,11 @@ void main() {
 }
 ```
 
-如果已有 `FlutterLookin.start()`，它也会注册扩展，无需重复调用。启动 Debug 应用后，在 FlutterLookin 顶部选择设备或会话。客户端会验证 VM WebSocket 和 `ext.pickview.snapshot`，同一设备上的同一进程只显示一次。
+如果已有 `FlutterLookin.start()`，它也会注册扩展，无需重复调用。启动 Debug 应用后，在 FlutterLookin 顶部选择设备或会话。客户端会验证 VM WebSocket 和 `ext.flutterlookin.snapshot`，同一设备上的同一进程只显示一次。
 
 ### 2C. iOS 原生宿主安装与注册
 
-根目录 `FlutterLookin.podspec` 支持原生宿主通过 Git 安装，`ios/FlutterLookin.podspec` 复用该配置并适配 Flutter podhelper 的安装路径。两种入口都安装 Objective-C 实现 `ios/Classes/FlutterLookinPlugin.h` 和 `FlutterLookinPlugin.m`。该原生类负责 Release 的 Bonjour HTTP 广播，Dart 通过 `dev.pickview/discovery` MethodChannel 调用。Debug / Profile 不调用此广播，继续使用原来的 VM Service 连接方式。
+根目录 `FlutterLookin.podspec` 支持原生宿主通过 Git 安装，`ios/FlutterLookin.podspec` 复用该配置并适配 Flutter podhelper 的安装路径。两种入口都安装 Objective-C 实现 `ios/Classes/FlutterLookinPlugin.h` 和 `FlutterLookinPlugin.m`。该原生类负责 Release 的 Bonjour HTTP 广播，Dart 通过 `dev.flutterlookin/discovery` MethodChannel 调用。Debug / Profile 不调用此广播，继续使用原来的 VM Service 连接方式。
 
 以下步骤适用于使用 CocoaPods 的项目。依赖需要先加到 Flutter 应用或 Flutter 模块的 `pubspec.yaml`，不能仅在原生 Podfile 引入此 pod 后就开始采集。组件树、截图和 HTTP 服务仍由 Flutter 中的 Dart 初始化代码提供。
 
@@ -181,7 +181,7 @@ Android Debug 的 Dart HTTP 服务默认仍通过原生协调器采集。使用 
 
 ## 工作原理
 
-1. Flutter 应用内的 Dart 插件在每个 Engine 的根 Isolate 注册 `ext.pickview.snapshot` 和 `ext.pickview.layout`。采集发生在已绘制的一帧之后，从当前 `Element` 树遍历在场节点，读取 Widget 诊断属性、关联的 `RenderObject`、布局尺寸、全局变换与裁剪轮廓。它通过 Flutter 的 Inspector 序列化接口读取有条件提供的源码创建位置，不修改应用 Widget 树。
+1. Flutter 应用内的 Dart 插件在每个 Engine 的根 Isolate 注册 `ext.flutterlookin.snapshot` 和 `ext.flutterlookin.layout`。采集发生在已绘制的一帧之后，从当前 `Element` 树遍历在场节点，读取 Widget 诊断属性、关联的 `RenderObject`、布局尺寸、全局变换与裁剪轮廓。它通过 Flutter 的 Inspector 序列化接口读取有条件提供的源码创建位置，不修改应用 Widget 树。
 2. 截图来自 Flutter 的合成层；独立图层图集通过重绘支持的装饰、文字和图片生成。Mac 客户端拿到 JSON、截图和图集后，在本机完成选中、隐藏、3D 展开和测量，不向应用发送点击或修改指令。图集会再次调用部分 `CustomPainter.paint`，因此 `paint` 应保持无副作用。
 3. Android Debug 包额外包含非导出的 `ContentProvider`、回环 HTTP 服务和原生协调器。协调器定位前台可见的 `FlutterView` / Engine，读取 VM Service 上的布局扩展，连接受占用时改走同一 Engine 的 `MethodChannel`，并合成原生遮挡信息与截图。未装 Dart 插件时可回退到 Flutter 标准 Inspector，但布局能力有限。
 4. iOS 走纯 Dart 快照。Mac 通过 Debug VM Service 扩展连接，或连接可选的 Dart HTTP 入口。真机使用 `iproxy` 转发；Android 使用 ADB 转发。HTTP 服务只绑定设备的 `127.0.0.1`，使用随机会话路径；地址及导出的 JSON 均可能包含界面文字、属性值和源码路径。
@@ -222,10 +222,10 @@ void main() {
 
 本仓库的 `example/lib/main.dart` 已按上例接入。进入 `example`，运行 `flutter run --release` 或 `flutter build apk --release`，无需额外编译参数。仅希望在 Release 开启 HTTP 服务时可传 `enabled: kReleaseMode`。**正式上架时请移除该调用或改用 `enabled: kDebugMode || kProfileMode`**，避免暴露界面内容。
 
-Release 需要调用 `FlutterLookin.start`，单独调用 `registerWith` 无效。服务仅监听设备回环地址，使用日志中以 `PickView • http://127.0.0.1` 开头的完整地址（含随机路径）。
+Release 需要调用 `FlutterLookin.start`，单独调用 `registerWith` 无效。服务仅监听设备回环地址，使用日志中以 `FlutterLookin • http://127.0.0.1` 开头的完整地址（含随机路径）。
 
 - Android 宿主需要在主 Manifest 或 `android/app/src/release/AndroidManifest.xml` 中声明 `<uses-permission android:name="android.permission.INTERNET"/>`。在 Mac 端选择 ADB 设备，或按日志提示执行 `adb forward` 后输入完整地址。
-- iPhone 真机没有 Release VM 会话，配置下述 Bonjour 后可自动发现并连接 HTTP 服务。未启用 Bonjour 时，Mac 安装 `brew install libusbmuxd` 后，选择 iPhone，点击“输入链接”，粘贴完整 HTTP 地址或整行 PickView 地址日志。客户端自动用 `iproxy` 转发实际端口。已手动转发时请选择“本机直连 · iOS / 已转发”。应用重启后需重新获取地址。
+- iPhone 真机没有 Release VM 会话，配置下述 Bonjour 后可自动发现并连接 HTTP 服务。未启用 Bonjour 时，Mac 安装 `brew install libusbmuxd` 后，选择 iPhone，点击“输入链接”，粘贴完整 HTTP 地址或整行 FlutterLookin 地址日志。客户端自动用 `iproxy` 转发实际端口。已手动转发时请选择“本机直连 · iOS / 已转发”。应用重启后需重新获取地址。
 - 内测包看不到控制台日志时，可在 `await FlutterLookin.start(...)` 后读取 `FlutterLookin.sessionUri`，在内部调试菜单显示或复制。服务未开启或已关闭时返回 `null`。
 - 可采集当前 Isolate 的 Widget 树、文字、布局、截图和图层预览。Release 不采集 Inspector 源码位置和调试属性。使用 `--obfuscate` 会影响类型名和按名称筛选根节点。Android 原生协调器仍仅限 Debug。
 
@@ -310,28 +310,28 @@ FlutterLookin.flutterRootNodeWidgetName = 'NavigatorExt';
 Android 宿主也可以配置 Kotlin 入口。
 
 ```kotlin
-dev.pickview.PickViewPlugin.flutterRootNodeWidgetName = "NavigatorExt"
+dev.flutterlookin.FlutterLookinPlugin.flutterRootNodeWidgetName = "NavigatorExt"
 ```
 
 采集从匹配组件最上方的在场子节点开始，未匹配时保留原树。设置为 null 取消。Mac 设置中的“导航根组件”可在客户端聚焦已采集的分支。筛选组件树不会裁掉整屏截图中的其他内容。
 
-点击齿轮或按 ⌘, 打开设置。外观、颜色格式、图层选中对比度、双击动作和非 UI 组件过滤保存在本机。统计默认关闭，启用后只在本机计数，需手动分享。VM 中转支持通过 Bonjour 自动发现 iOS 模拟器和真机的 Flutter Debug 会话，在顶部设备列表选择即可连接。也可选择本机直连，输入完整的 `ws://127.0.0.1:端口/会话路径/ws`，会自动启用 VM 中转。需要 Debug 应用注册 `ext.pickview.snapshot`。此路径读取 Dart 快照，不提供原生遮挡信息，真机自动创建并在断开时关闭 iproxy 隧道。
+点击齿轮或按 ⌘, 打开设置。外观、颜色格式、图层选中对比度、双击动作和非 UI 组件过滤保存在本机。统计默认关闭，启用后只在本机计数，需手动分享。VM 中转支持通过 Bonjour 自动发现 iOS 模拟器和真机的 Flutter Debug 会话，在顶部设备列表选择即可连接。也可选择本机直连，输入完整的 `ws://127.0.0.1:端口/会话路径/ws`，会自动启用 VM 中转。需要 Debug 应用注册 `ext.flutterlookin.snapshot`。此路径读取 Dart 快照，不提供原生遮挡信息，真机自动创建并在断开时关闭 iproxy 隧道。
 
 “Release 下合并共用 RenderObject 的图层”默认开启：共用同一个 RenderObject 的 Widget 在画布上只显示一层，组件树仍保留所有 Widget；关闭后每个 Widget 单独一层。设置保存在本机，切换立即生效，仅适用于标记为 Release 的快照。Debug、Profile 和未包含构建模式的旧快照保持每个 Widget 一层；已有 Release 应用需要更新 FlutterLookin 并重新构建，以传出构建模式。
 
 ## iOS 接入
 
-iOS 使用纯 Dart 采集。无需添加 CocoaPods 版 PickViewServer。Kotlin 服务依赖 Android Embedding，仅适用于 Android。
+iOS 使用纯 Dart 采集。无需添加 CocoaPods 版 FlutterLookinServer。Kotlin 服务依赖 Android Embedding，仅适用于 Android。
 
 1. 在 Flutter 应用添加本地依赖并在 `runApp()` 后调用 `FlutterLookin.registerWith()` 或 `FlutterLookin.start()`。本项目的 example/lib/main.dart 已配置好，可执行 `flutter run --debug -d 模拟器编号`。
-2. 在 Mac 客户端顶部的设备列表选择 `iOS · 模拟器 · 应用标识`，自动读取端口和会话认证路径，无需手动输入。保持 Flutter Debug 应用在前台；多个会话会分别列出。若没有发现，点击刷新，或选择“本机直连 · iOS / 已转发”粘贴 Flutter 日志中的完整 PickView HTTP / 本机 VM WebSocket 链接。模拟器与 Mac 共享回环网络，无需 ADB。
+2. 在 Mac 客户端顶部的设备列表选择 `iOS · 模拟器 · 应用标识`，自动读取端口和会话认证路径，无需手动输入。保持 Flutter Debug 应用在前台；多个会话会分别列出。若没有发现，点击刷新，或选择“本机直连 · iOS / 已转发”粘贴 Flutter 日志中的完整 FlutterLookin HTTP / 本机 VM WebSocket 链接。模拟器与 Mac 共享回环网络，无需 ADB。
 3. iOS 真机连接并信任 Mac 后，刷新设备列表，可看到设备名及 USB / 网络连接方式。前台运行已接入本插件的 Flutter Debug 应用并允许本地网络，选择设备或其具体调试会话即可自动转发连接。Mac 需要 Xcode 和 `brew install libusbmuxd`；客户端按设备 UDID 启动 iproxy，分配本机临时端口，断开时关闭。没有发现会话时检查应用的 `_dartVmService._tcp` Bonjour 声明及本地网络授权；设备可见不代表 Debug 服务已启动。手动 HTTP 连接仍需自行运行 `iproxy 本机端口:设备端口`；设备端口以 Flutter 日志中的实际地址为准，不能假定总是 47175。
 
 iOS 模拟器和 USB 真机已验证 FlutterBoost 宿主的自动发现、VM 连接和快照采集。同名应用按 Bonjour 接口区分，客户端只展示通过 VM 检查的会话。即使宿主未转发 resumed 通知，页面仍可在绘制新帧后采集。切到后台或暂停绘制时请先恢复页面再刷新。纯 Dart 模式只看当前 Isolate 的第一个 RenderView。若没有源码创建信息，左侧使用“精简层级”过滤包装节点，可取消勾选查看完整树。iOS 不具备 Android 原生协调器的多引擎发现、原生遮挡检测和 PlatformView 合成。
 
 ## Android 运行示例
 
-真机请先开启开发者选项和 USB 调试，用数据线连接 Mac，在手机上允许调试。点击客户端左上角刷新，在列表中按型号和序列号选择 Android 设备。已通过 ADB 连接的无线设备也可选择。待授权或离线的设备会显示状态，处理后再次刷新。选择已就绪的设备后，客户端自动读取 PickView 日志并转发端口，无需输入地址。
+真机请先开启开发者选项和 USB 调试，用数据线连接 Mac，在手机上允许调试。点击客户端左上角刷新，在列表中按型号和序列号选择 Android 设备。已通过 ADB 连接的无线设备也可选择。待授权或离线的设备会显示状态，处理后再次刷新。选择已就绪的设备后，客户端自动读取 FlutterLookin 日志并转发端口，无需输入地址。
 
 连接已授权 USB 调试的 Android 设备或启动模拟器。在仓库根目录执行以下命令。
 
@@ -345,7 +345,7 @@ flutter run --debug
 
 打开 FlutterLookin。只有一台设备时自动连接，多台设备时选择目标后点击“连接”。客户端从对应的日志标签读取回环会话地址，分配临时 ADB 转发，退出时移除。默认端口被其他应用占用时，Android 原生与 Dart 服务都会自动分配临时端口；Mac 客户端的 ADB 转发也使用系统分配的本机端口。客户端优先按前台应用进程读取日志。日志已过期或无法自动识别端口时，点击“输入链接”，粘贴包含随机路径和末尾斜杠的完整地址。热重启后 Dart 地址可能变化，需要重新连接。
 
-如需使用保留的旧浏览器面板（不含原生 3D 交互），先从 `adb logcat -s PickView:I` 读取原生服务的实际端口，再执行 `adb forward tcp:本机端口 tcp:设备端口` 并打开日志中的会话地址；若两端端口不同，需将地址中的端口改为本机端口。Dart 服务地址在 `flutter:I` 日志中。使用完执行 `adb forward --remove tcp:本机端口`，多设备时加 `-s 设备编号`。默认原生端口为 47176、Dart 端口为 47175，占用时会自动更换。
+如需使用保留的旧浏览器面板（不含原生 3D 交互），先从 `adb logcat -s FlutterLookin:I` 读取原生服务的实际端口，再执行 `adb forward tcp:本机端口 tcp:设备端口` 并打开日志中的会话地址；若两端端口不同，需将地址中的端口改为本机端口。Dart 服务地址在 `flutter:I` 日志中。使用完执行 `adb forward --remove tcp:本机端口`，多设备时加 `-s 设备编号`。默认原生端口为 47176、Dart 端口为 47175，占用时会自动更换。
 
 ## 接入现有 Flutter 工程或混合模块
 
@@ -353,7 +353,7 @@ flutter run --debug
 
 使用 Android Embedding v2，示例环境为 Flutter 3.38.6、compileSdk 36、minSdk 24、JDK 17 及以上。Android 工程应启用 Kotlin 和 Android Library 插件，可参考 example/android/settings.gradle.kts。对自行关闭插件自动注册的 Engine，要确保宿主调用标准 GeneratedPluginRegistrant。已由 Flutter 加载插件的项目无需重复添加 Gradle 依赖。
 
-**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView，再读取对应 FlutterEngine 和 Isolate，使用 WebSocket 调用 VM Service 的 ext.pickview.layout。Flutter 自动注册扩展，通过 WidgetInspectorService、Element 和 RenderObject 采集布局。若调试器独占 VM 连接则使用同一引擎的 MethodChannel。截图来自 FlutterRenderer 与合成层。Release 不包含 Android 原生服务、Provider 或原生面板资源。显式开启的 Dart HTTP 服务自带网页面板。
+**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView，再读取对应 FlutterEngine 和 Isolate，使用 WebSocket 调用 VM Service 的 ext.flutterlookin.layout。Flutter 自动注册扩展，通过 WidgetInspectorService、Element 和 RenderObject 采集布局。若调试器独占 VM 连接则使用同一引擎的 MethodChannel。截图来自 FlutterRenderer 与合成层。Release 不包含 Android 原生服务、Provider 或原生面板资源。显式开启的 Dart HTTP 服务自带网页面板。
 
 **Dart HTTP 入口**的初始化代码见上方“快速接入 → 2B”。
 
@@ -361,16 +361,16 @@ flutter run --debug
 
 要保留完全由 Dart 采集的旧行为，可使用 `FlutterLookin.start(dartOnly: true)`。此模式只采集当前 Isolate 的第一个 RenderView，不提供跨引擎切换、原生遮挡检测和原生合成能力。未注册原生插件时 Dart 入口也会回退到这一模式。
 
-**仅用 Gradle 的备选方式**适用于不修改 Flutter 依赖的已有 Android 宿主。将本仓库 android 目录作为独立子工程，保留相邻的 lib 目录用于生成面板。需在 local.properties 设置 flutter.sdk 或 gradle.properties 设置 pickview.flutterSdk。此方案依赖 VM 允许直接连接，能力受限，优先使用上面的插件方式。
+**仅用 Gradle 的备选方式**适用于不修改 Flutter 依赖的已有 Android 宿主。将本仓库 android 目录作为独立子工程，保留相邻的 lib 目录用于生成面板。需在 local.properties 设置 flutter.sdk 或 gradle.properties 设置 flutterlookin.flutterSdk。此方案依赖 VM 允许直接连接，能力受限，优先使用上面的插件方式。
 
 ```kotlin
 // settings.gradle.kts
-include(":pickview-server")
-project(":pickview-server").projectDir = file("../FlutterLookin/android")
+include(":flutterlookin-server")
+project(":flutterlookin-server").projectDir = file("../FlutterLookin/android")
 
 // app/build.gradle.kts
 dependencies {
-    debugImplementation(project(":pickview-server"))
+    debugImplementation(project(":flutterlookin-server"))
 }
 ```
 
@@ -384,7 +384,7 @@ dependencies {
 - **PlatformView**。保留 Flutter 的 AndroidView 等组件和可采集的原生像素。已验证普通 TextView。独立 SurfaceView、视频、地图、受保护内容和仅支持硬件 Canvas 的视图可能缺图。不会展开原生子树。
 - **预览**。默认只看项目组件。重复点击可轮换重叠区域，底部路径可回到祖先。Mac 应用在本地隐藏子树和选取区域，设备界面保持原状。快照按需刷新，布局与截图可能在动画中有一帧偏差。
 
-服务仅用于可信的本地调试和内测环境。会话地址可读取界面、文字、诊断值和源码路径，请勿分享日志。FlutterLookin 不加载网页，也不需要原 iOS PickView Mac 协议。
+服务仅用于可信的本地调试和内测环境。会话地址可读取界面、文字、诊断值和源码路径，请勿分享日志。FlutterLookin 不加载网页，也不需要原 iOS FlutterLookin Mac 协议。
 
 ## 构建和验证
 
@@ -397,9 +397,9 @@ bash macos/build.sh
 sh tool/boost_check.sh /path/to/flutter_boost
 ```
 
-可运行 `flutter test --no-pub --dart-define=PICKVIEW_TRANSFORM_FIXTURE=/tmp/pv-transform.json test/transform_test.dart` 生成变换场景，作为 `macos/test.sh` 的第三个参数。
+可运行 `flutter test --no-pub --dart-define=FLUTTERLOOKIN_TRANSFORM_FIXTURE=/tmp/pv-transform.json test/transform_test.dart` 生成变换场景，作为 `macos/test.sh` 的第三个参数。
 
-可运行 `flutter test --no-pub --dart-define=PICKVIEW_TAB_FIXTURE=/tmp/pv-tabs.json test/tab_layers_test.dart` 生成 RTL 标签栏快照，作为下方脚本的第二个参数。
+可运行 `flutter test --no-pub --dart-define=FLUTTERLOOKIN_TAB_FIXTURE=/tmp/pv-tabs.json test/tab_layers_test.dart` 生成 RTL 标签栏快照，作为下方脚本的第二个参数。
 
 Mac 交互回归测试使用 `example/lib/layers.dart` 页面，在客户端按 ⌘S 保存快照后运行 `bash macos/test.sh /path/to/FlutterLookin.json`。测试涵盖共享 RenderObject 的独立深度、文字透明度、测量视角稳定性、深树滚动、分栏拖动、间距、隐藏和聚焦恢复。
 

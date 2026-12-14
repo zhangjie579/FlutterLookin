@@ -1,4 +1,4 @@
-package com.example.pickview_demo
+package com.example.flutterlookin_demo
 
 import android.app.Activity
 import android.content.Context

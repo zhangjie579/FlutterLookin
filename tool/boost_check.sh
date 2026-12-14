@@ -4,7 +4,7 @@ set -eu
 boost=$(cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 root=$(pwd)
-temp=$(mktemp -d "${TMPDIR:-/tmp}/pickview-boost.XXXXXX")
+temp=$(mktemp -d "${TMPDIR:-/tmp}/flutterlookin-boost.XXXXXX")
 cd "$temp"
 cat > pubspec.yaml <<YAML
 name: boost_snapshot_test

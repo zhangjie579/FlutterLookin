@@ -1,4 +1,4 @@
-package dev.pickview
+package dev.flutterlookin
 
 import org.java_websocket.client.WebSocketClient
 import org.java_websocket.handshake.ServerHandshake

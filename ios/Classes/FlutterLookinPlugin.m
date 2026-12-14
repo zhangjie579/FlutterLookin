@@ -9,7 +9,7 @@
 + (void)registerWithRegistrar:(NSObject<FlutterPluginRegistrar> *)registrar {
   FlutterLookinPlugin *plugin = [[FlutterLookinPlugin alloc] init];
   FlutterMethodChannel *channel =
-      [FlutterMethodChannel methodChannelWithName:@"dev.pickview/discovery"
+      [FlutterMethodChannel methodChannelWithName:@"dev.flutterlookin/discovery"
                                  binaryMessenger:registrar.messenger];
   [registrar addMethodCallDelegate:plugin channel:channel];
 }

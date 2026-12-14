@@ -1,4 +1,4 @@
-package dev.pickview
+package dev.flutterlookin
 
 import android.app.Activity
 import android.app.Application
@@ -22,7 +22,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-class PickViewProvider : ContentProvider() {
+class FlutterLookinProvider : ContentProvider() {
 
     override fun onCreate(): Boolean {
         val app = context?.applicationContext as? Application ?: return false
@@ -36,9 +36,9 @@ class PickViewProvider : ContentProvider() {
                 } catch (_: java.net.BindException) {
                     InspectorServer(app, views, 0).also { it.startServer() }
                 }
-                PickViewPlugin.collect = server::collect
-            }.onFailure { Log.w("PickView", "启动失败，请检查 47176 端口", it) }
-        }, "PickView-init").start()
+                FlutterLookinPlugin.collect = server::collect
+            }.onFailure { Log.w("FlutterLookin", "启动失败，请检查 47176 端口", it) }
+        }, "FlutterLookin-init").start()
         return true
     }
 
@@ -113,12 +113,12 @@ internal class InspectorServer(app: Application, private val views: VisibleEngin
     NanoHTTPD("127.0.0.1", port) {
     private val path = "/${UUID.randomUUID()}/"
     private val busy = AtomicBoolean()
-    private val html = app.assets.open("pickview/index.html").bufferedReader().use { it.readText() }
+    private val html = app.assets.open("flutterlookin/index.html").bufferedReader().use { it.readText() }
 
     fun startServer() {
         start()
-        Log.i("PickView", "adb forward tcp:$listeningPort tcp:$listeningPort")
-        Log.i("PickView", "http://127.0.0.1:$listeningPort$path")
+        Log.i("FlutterLookin", "adb forward tcp:$listeningPort tcp:$listeningPort")
+        Log.i("FlutterLookin", "http://127.0.0.1:$listeningPort$path")
     }
 
     override fun serve(session: IHTTPSession): Response {
@@ -139,7 +139,7 @@ internal class InspectorServer(app: Application, private val views: VisibleEngin
         return try {
             newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", collect(id))
         } catch (e: Exception) {
-            Log.w("PickView", "采集失败", e)
+            Log.w("FlutterLookin", "采集失败", e)
             unavailable(e.message ?: "采集失败，请刷新")
         }
     }
@@ -151,7 +151,7 @@ internal class InspectorServer(app: Application, private val views: VisibleEngin
             val target = targets.firstOrNull { it.isolate == id } ?: targets.firstOrNull()
                 ?: error("未找到前台 FlutterView，请打开 Flutter 页面后刷新")
             val data = Inspector.capture(target)
-            PickViewPlugin.flutterRootNodeWidgetName?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            FlutterLookinPlugin.flutterRootNodeWidgetName?.trim()?.takeIf { it.isNotEmpty() }?.let {
                 Inspector.selectRoot(data, it)
             }
             check(onMain { target in views.current() }) { "前台引擎已切换，请刷新" }

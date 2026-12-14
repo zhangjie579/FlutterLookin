@@ -141,7 +141,7 @@ void main() {
                   key: ValueKey('visible'),
                   width: 120,
                   height: 50,
-                  child: Text('Hello PickView'),
+                  child: Text('Hello FlutterLookin'),
                 ),
               ),
               Offstage(
@@ -159,7 +159,7 @@ void main() {
       );
       expect(visible['rect'], [23, 42, 120, 50]);
       expect(nodes.any((n) => n['key'].toString().contains('hidden')), isFalse);
-      expect(nodes.any((n) => n['text'] == 'Hello PickView'), isTrue);
+      expect(nodes.any((n) => n['text'] == 'Hello FlutterLookin'), isTrue);
       expect(base64Decode(snapshot['image'] as String).take(4), [
         137,
         80,

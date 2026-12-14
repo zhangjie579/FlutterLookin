@@ -1,4 +1,4 @@
-package dev.pickview
+package dev.flutterlookin
 
 import android.graphics.Bitmap
 import io.flutter.plugin.common.MethodChannel
@@ -42,7 +42,7 @@ internal object Inspector {
     private fun channelLayout(target: Target): JSONObject {
         val result = CompletableFuture<String>()
         onMain {
-            MethodChannel(target.engine.dartExecutor.binaryMessenger, "dev.pickview/coordinator")
+            MethodChannel(target.engine.dartExecutor.binaryMessenger, "dev.flutterlookin/coordinator")
                 .invokeMethod("layout", null, object : MethodChannel.Result {
                     override fun success(value: Any?) {
                         if (value is String) result.complete(value) else notImplemented()
@@ -62,14 +62,14 @@ internal object Inspector {
         val data = try {
             VmSession(target).use { vm ->
                 val isolate = vm.call("getIsolate")
-                if (isolate.getJSONArray("extensionRPCs").toString().contains("ext.pickview.layout")) {
-                    vm.call("ext.pickview.layout")
+                if (isolate.getJSONArray("extensionRPCs").toString().contains("ext.flutterlookin.layout")) {
+                    vm.call("ext.flutterlookin.layout")
                 } else {
                     standardTree(vm, isolate, target)
                 }
             }
         } catch (error: Exception) {
-            Log.d("PickView", "VM unavailable, using engine channel: " + error.javaClass.simpleName)
+            Log.d("FlutterLookin", "VM unavailable, using engine channel: " + error.javaClass.simpleName)
             channelLayout(target)
         }
         if (target.covers.isNotEmpty()) {
@@ -108,7 +108,7 @@ internal object Inspector {
         val library = (0 until libraries.length()).map { libraries.getJSONObject(it) }
             .firstOrNull { it.optString("uri") == "package:flutter/src/widgets/widget_inspector.dart" }
             ?: error("此 Isolate 不包含 Flutter Inspector")
-        val group = "pickview-${UUID.randomUUID()}"
+        val group = "flutterlookin-${UUID.randomUUID()}"
         return try {
             val root = vm.call(prefix + "getRootWidgetTree", "groupName" to group,
                 "isSummaryTree" to "false", "withPreviews" to "true", "fullDetails" to "true")

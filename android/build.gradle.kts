@@ -5,11 +5,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val flutterSdk = providers.gradleProperty("pickview.flutterSdk").orNull
+val flutterSdk = providers.gradleProperty("flutterlookin.flutterSdk").orNull
     ?: Properties().apply {
         rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
     }.getProperty("flutter.sdk") ?: System.getenv("FLUTTER_ROOT")
-    ?: error("Set pickview.flutterSdk or FLUTTER_ROOT")
+    ?: error("Set flutterlookin.flutterSdk or FLUTTER_ROOT")
 
 // Share the browser UI with the Dart server without packaging a second copy in source.
 val panelSource = file("../lib/src/panel.dart")
@@ -20,7 +20,7 @@ val generatePanel by tasks.registering {
     doLast {
         val html = panelSource.readText().substringAfter("r'''").substringBeforeLast("'''")
         require(html.contains("</html>"))
-        panelDir.get().file("pickview/index.html").asFile.apply {
+        panelDir.get().file("flutterlookin/index.html").asFile.apply {
             parentFile.mkdirs()
             writeText(html)
         }
@@ -28,7 +28,7 @@ val generatePanel by tasks.registering {
 }
 
 android {
-    namespace = "dev.pickview"
+    namespace = "dev.flutterlookin"
     compileSdk = 36
     defaultConfig { minSdk = 24 }
     compileOptions {

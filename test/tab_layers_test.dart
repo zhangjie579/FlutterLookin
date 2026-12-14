@@ -69,7 +69,7 @@ void main() {
   );
 
   testWidgets('pinned RTL tabs retain their internal glyphs', (tester) async {
-    const font = String.fromEnvironment("PICKVIEW_TAB_FONT");
+    const font = String.fromEnvironment("FLUTTERLOOKIN_TAB_FONT");
     if (font.isNotEmpty) {
       await tester.runAsync(() async {
         final loader = FontLoader("TabPreview");
@@ -117,7 +117,7 @@ void main() {
         isTrue,
       );
     }
-    const path = String.fromEnvironment('PICKVIEW_TAB_FIXTURE');
+    const path = String.fromEnvironment('FLUTTERLOOKIN_TAB_FIXTURE');
     if (path.isNotEmpty) File(path).writeAsStringSync(jsonEncode(snapshot));
   });
 }

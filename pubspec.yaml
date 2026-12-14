@@ -15,8 +15,8 @@ flutter:
   plugin:
     platforms:
       android:
-        package: dev.pickview
-        pluginClass: PickViewPlugin
+        package: dev.flutterlookin
+        pluginClass: FlutterLookinPlugin
         dartPluginClass: FlutterLookin
       ios:
         pluginClass: FlutterLookinPlugin

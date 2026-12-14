@@ -7,7 +7,7 @@ import 'layers.dart';
 import 'geometry.dart';
 
 // Expando keeps identity across captures without retaining unmounted Elements.
-final _elementIds = Expando<int>('PickView element');
+final _elementIds = Expando<int>('FlutterLookin element');
 int _nextElementId = 0;
 final _session = DateTime.now().microsecondsSinceEpoch;
 

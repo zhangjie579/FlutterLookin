@@ -1,4 +1,4 @@
-package com.example.pickview_demo
+package com.example.flutterlookin_demo
 
 import io.flutter.embedding.android.FlutterActivity
 

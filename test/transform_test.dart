@@ -233,7 +233,7 @@ void main() {
         expect((middle >> 8) & 255, inInclusiveRange(60, 200));
       }
       expect(pixel({'solo': node('overlap')['group']}, 0.5, 0.5), 0x0000ff80);
-      const path = String.fromEnvironment('PICKVIEW_TRANSFORM_FIXTURE');
+      const path = String.fromEnvironment('FLUTTERLOOKIN_TRANSFORM_FIXTURE');
       if (path.isNotEmpty) File(path).writeAsStringSync(jsonEncode(snapshot));
     },
   );

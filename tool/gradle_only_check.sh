@@ -1,5 +1,5 @@
 #!/bin/bash
-# Assemble a standalone host with no Dart dependency on PickView.
+# Assemble a standalone host with no Dart dependency on FlutterLookin.
 set -eu
 cd "$(dirname "$0")/.."
 root="$PWD"
@@ -24,10 +24,10 @@ flutter:
   uses-material-design: true
 YAML
 cat >> "$host/android/settings.gradle.kts" <<GRADLE
-include(":pickview-server")
-project(":pickview-server").projectDir = file("$root/android")
+include(":flutterlookin-server")
+project(":flutterlookin-server").projectDir = file("$root/android")
 GRADLE
-echo 'dependencies { debugImplementation(project(":pickview-server")) }' >> "$host/android/app/build.gradle.kts"
+echo 'dependencies { debugImplementation(project(":flutterlookin-server")) }' >> "$host/android/app/build.gradle.kts"
 cd "$host"
 flutter pub get --offline
 flutter build apk --debug --no-pub -t lib/native.dart

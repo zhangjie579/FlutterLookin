@@ -16,7 +16,7 @@ func step() {
   root.layoutSubtreeIfNeeded()
 }
 func shot(_ name: String) {
-  guard let folder = ProcessInfo.processInfo.environment["PICKVIEW_SCREENSHOTS"] else { return }
+  guard let folder = ProcessInfo.processInfo.environment["FLUTTERLOOKIN_SCREENSHOTS"] else { return }
   if let img = root.bitmapImageRepForCachingDisplay(in: root.bounds) {
     root.cacheDisplay(in: root.bounds, to: img)
     try! img.representation(using: .png, properties: [:])!.write(

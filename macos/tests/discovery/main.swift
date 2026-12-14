@@ -2,10 +2,10 @@ import Cocoa
 
 setbuf(stdout, nil)
 
-let dartLog = "I/flutter : PickView • http://127.0.0.1:47175/session/"
+let dartLog = "I/flutter : FlutterLookin • http://127.0.0.1:47175/session/"
 let combined = """
-  I/PickView: http://127.0.0.1:47176/old/
-  I/PickView: http://127.0.0.1:35001/current/
+  I/FlutterLookin: http://127.0.0.1:47176/old/
+  I/FlutterLookin: http://127.0.0.1:35001/current/
   \(dartLog)
   I/flutter : http://127.0.0.1:9100/other/
   """
@@ -13,7 +13,7 @@ precondition(ADB.candidates(combined, scoped: true).map(\.port) == [35001, 47175
 precondition(ADB.candidates(dartLog, scoped: true).first?.port == 47175)
 
 let releaseURL = "http://127.0.0.1:51234/Ab_cd-9/"
-for input in [releaseURL, "flutter: PickView • " + releaseURL] {
+for input in [releaseURL, "flutter: FlutterLookin • " + releaseURL] {
   let parsed = try ADB.parseAddress(input)
   precondition(parsed.absoluteString == releaseURL)
 }
@@ -86,7 +86,7 @@ if CommandLine.arguments.contains("--live") {
   let deadline = Date(timeIntervalSinceNow: 20)
   while !passed && Date() < deadline { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1)) }
   if !passed {
-    print("No usable iOS PickView session discovered")
+    print("No usable iOS FlutterLookin session discovered")
     exit(1)
   }
   withExtendedLifetime(discovery) {}
