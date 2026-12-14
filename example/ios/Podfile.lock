@@ -5,18 +5,18 @@ PODS:
 
 DEPENDENCIES:
   - Flutter (from `Flutter`)
-  - FlutterLookin (from `.symlinks/plugins/FlutterLookin/ios`)
+  - FlutterLookin (from `../..`)
 
 EXTERNAL SOURCES:
   Flutter:
     :path: Flutter
   FlutterLookin:
-    :path: ".symlinks/plugins/FlutterLookin/ios"
+    :path: "../.."
 
 SPEC CHECKSUMS:
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
-  FlutterLookin: 1afd6d43b2b51f8ab5368adaefc6d4dd611fd58c
+  FlutterLookin: fd468bd945511036d9bf2099cebba89b3ecbcb00
 
-PODFILE CHECKSUM: 3c63482e143d1b91d2d2560aee9fb04ecc74ac7e
+PODFILE CHECKSUM: 23e70bffcbdc452d233da639314c6365eddcbd78
 
 COCOAPODS: 1.16.2

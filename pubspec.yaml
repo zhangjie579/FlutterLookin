@@ -18,5 +18,3 @@ flutter:
         package: dev.flutterlookin
         pluginClass: FlutterLookinPlugin
         dartPluginClass: FlutterLookin
-      ios:
-        pluginClass: FlutterLookinPlugin

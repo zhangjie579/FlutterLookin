@@ -31,6 +31,8 @@ target 'Runner' do
   use_frameworks!
 
   flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  # Only Release uses the native Bonjour publisher. Debug/Profile use Dart and VM Service.
+  pod 'FlutterLookin', :path => '../..', :configurations => ['Release']
   target 'RunnerTests' do
     inherit! :search_paths
   end

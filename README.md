@@ -34,7 +34,7 @@ dependencies:
 flutter pub get
 ```
 
-首次添加或更新原生插件后，需要停止应用并完整重编对应构建模式的宿主，热重载或热重启不能替代原生插件注册。混合工程还需重新构建并安装 Android 宿主。工程要求及仅 Gradle 接入方式见下方“接入现有 Flutter 工程或混合模块”。
+首次添加或更新原生插件后，需要停止应用并完整重编对应构建模式的宿主，热重载或热重启不能替代原生插件注册。混合工程还需重新构建并安装 Android 宿主。iOS Debug / Profile 只需要 Dart 依赖；iOS Release 如需 Bonjour 自动发现，按下方步骤手动接入原生 pod。工程要求及仅 Gradle 接入方式见下方“接入现有 Flutter 工程或混合模块”。
 
 ### 2A. Android 自动接入
 
@@ -64,30 +64,31 @@ void main() {
 
 如果已有 `FlutterLookin.start()`，它也会注册扩展，无需重复调用。启动 Debug 应用后，在 FlutterLookin 顶部选择设备或会话。客户端会验证 VM WebSocket 和 `ext.flutterlookin.snapshot`，同一设备上的同一进程只显示一次。
 
-### 2C. iOS 原生宿主安装与注册
+### 2C. iOS Release 手动接入 Bonjour（可选）
 
-根目录 `FlutterLookin.podspec` 支持原生宿主通过 Git 安装，`ios/FlutterLookin.podspec` 复用该配置并适配 Flutter podhelper 的安装路径。两种入口都安装 Objective-C 实现 `ios/Classes/FlutterLookinPlugin.h` 和 `FlutterLookinPlugin.m`。该原生类负责 Release 的 Bonjour HTTP 广播，Dart 通过 `dev.flutterlookin/discovery` MethodChannel 调用。Debug / Profile 不调用此广播，继续使用原来的 VM Service 连接方式。
-
-以下步骤适用于使用 CocoaPods 的项目。依赖需要先加到 Flutter 应用或 Flutter 模块的 `pubspec.yaml`，不能仅在原生 Podfile 引入此 pod 后就开始采集。组件树、截图和 HTTP 服务仍由 Flutter 中的 Dart 初始化代码提供。
+`pubspec.yaml` 不声明 iOS 原生插件。iOS Debug / Profile 使用 Dart 的 VM Service 扩展，无需安装原生 pod。Release 如需自动发现 HTTP 会话，接入方需自行安装根目录的 `FlutterLookin.podspec`，并把 `FlutterLookinPlugin` 注册到运行 Dart 入口的 Engine。这个 Objective-C 类只发布 Bonjour；组件树、截图和 HTTP 服务仍由 Flutter 模块中的 Dart 代码提供。Release 仅使用手动 HTTP 链接时，也可以不接入原生 pod。
 
 #### 普通 Flutter 应用
 
-在 Flutter 项目根目录执行：
+先按步骤 1 加入 Flutter 依赖。在应用的 `ios/Podfile` 中，于 Runner target 内的 `flutter_install_all_ios_pods` 后添加：
 
-```sh
-flutter pub get
-cd ios
-pod install
-open Runner.xcworkspace
+```ruby
+target 'Runner' do
+  flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+  pod 'FlutterLookin', :path => '../../FlutterLookin', :configurations => ['Release']
+end
 ```
 
-如果项目通过 Bundler 管理 CocoaPods，请用 `bundle exec pod install`。用 Xcode 打开 `.xcworkspace`，选择目标模式完整构建，或返回 Flutter 项目根目录执行 `flutter run --release`。新增原生代码不能通过热重载安装。
+这里的 `:path` 指向含根目录 `FlutterLookin.podspec` 的仓库，按实际目录调整。也可以用下面的 Git 方式安装。若内测构建使用自定义 Xcode 配置，把相应配置名加入 `:configurations`。
 
-Flutter 的 Podfile helper 会根据插件声明自动安装此 pod，**无需在 Podfile 手写 `pod 'FlutterLookin'`，也无需复制原生源码**。保留宿主原有的插件注册调用即可，本仓库示例的 AppDelegate 如下：
+在 Runner target 的 **Release** Build Settings 中，将 `FLUTTERLOOKIN_BONJOUR` 加到 `SWIFT_ACTIVE_COMPILATION_CONDITIONS`（保留 `$(inherited)`）。在现有 AppDelegate 的插件注册流程后手动注册：
 
 ```swift
 import Flutter
 import UIKit
+#if FLUTTERLOOKIN_BONJOUR
+import FlutterLookin
+#endif
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
@@ -95,23 +96,22 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
-    GeneratedPluginRegistrant.register(with: self)
+    GeneratedPluginRegistrant.register(with: self) // 保留项目原有的注册调用
+#if FLUTTERLOOKIN_BONJOUR
+    if let registrar = self.registrar(forPlugin: "FlutterLookinPlugin") {
+      FlutterLookinPlugin.register(with: registrar)
+    }
+#endif
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 }
 ```
 
-如果项目已经调用过 `GeneratedPluginRegistrant.register`，请沿用原有注册流程，不要重复注册。不要修改自动生成的 GeneratedPluginRegistrant 文件。Release 初始化和 Info.plist 配置见下方“iOS Release Bonjour 自动连接”。
+`GeneratedPluginRegistrant` 不再包含 iOS FlutterLookin；不要修改生成文件。已有 AppDelegate 时只加入条件导入和手动注册代码，不要重复调用 `GeneratedPluginRegistrant.register`。执行 `flutter pub get`，进入 `ios` 运行 `pod install`（使用 Bundler 的项目执行 `bundle exec pod install`），然后完整重建 Release 包。Bonjour 所需的 Info.plist 和 Dart 初始化见下方“iOS Release Bonjour 自动连接”。
 
 #### 原生 iOS 应用嵌入 Flutter 模块（add-to-app）
 
-1. 在 **Flutter 模块** 的 `pubspec.yaml` 添加 FlutterLookin 依赖，并在模块目录执行 `flutter pub get`。
-2. 在 **原生 iOS 宿主** 的 Podfile 中，沿用 Flutter 模块的 podhelper 接入。如果尚未接入，可按下面的示意补齐路径与 target。
-3. 在原生宿主目录执行 `pod install`，打开宿主的 `.xcworkspace` 完整构建。
-4. 将下方 Bonjour 权限和服务类型加到 **原生宿主应用 target 实际使用的 Info.plist**。Flutter 模块的配置不能替代宿主配置。
-5. 在实际运行 Flutter Dart 入口的 Engine 上注册生成的插件，随后打开 Flutter 页面。Dart 入口仍需调用上述 `FlutterLookin.start` 并传入全屏截图 key。
-
-下面是原生宿主 Podfile 的 Flutter 部分示意。请合并到现有 Podfile，保留工程已有的 pods、target 和安装钩子。路径以原生宿主目录为基准。
+Flutter 模块照常添加 Dart 依赖并执行 `flutter pub get`。宿主保留现有的 Flutter podhelper 接入，在应用 target 内另外声明原生 pod；`install_all_flutter_pods` 不会安装 FlutterLookin：
 
 ```ruby
 flutter_application_path = '../my_flutter'
@@ -119,6 +119,7 @@ load File.join(flutter_application_path, '.ios', 'Flutter', 'podhelper.rb')
 
 target 'MyNativeApp' do
   install_all_flutter_pods(flutter_application_path)
+  pod 'FlutterLookin', :path => '../FlutterLookin', :configurations => ['Release']
 end
 
 post_install do |installer|
@@ -126,52 +127,45 @@ post_install do |installer|
 end
 ```
 
-对于自行创建 FlutterEngine 的 Swift 宿主，插件要注册到 **同一个 Engine**。把注册调用放进已有的 Engine 初始化位置，不要额外创建一个用于注册的 Engine：
+路径以原生宿主目录为基准。执行 `pod install` 后完整构建宿主，并在宿主应用 target 实际使用的 Info.plist 中添加下方 Bonjour 配置。对于自行创建 FlutterEngine 的宿主，在运行 Flutter 页面的 **同一个 Engine** 上手动注册；多 Engine 时分别注册需要启动服务的 Engine：
 
 ```swift
 import Flutter
 import FlutterPluginRegistrant
-
-// flutterEngine 是宿主已有的、运行 Flutter 页面的 Engine。
-flutterEngine.run()
-GeneratedPluginRegistrant.register(with: flutterEngine)
-```
-
-如果引擎已由宿主、FlutterBoost 或其他集成层注册全部插件，应沿用其注册流程。多 Engine 场景下，每个启用检查服务的 Engine 都需要原生插件注册，HTTP 采集仍局限于启动服务的 Isolate，不会自动切换到其他 Engine。
-
-如果宿主使用预编译 XCFramework 集成，请在 Flutter 模块更新依赖后，按现有流程重新运行 `flutter build ios-framework` 并更新相应模式的全部 Flutter 框架和插件产物。宿主需要链接、按产物要求嵌入新增的 FlutterLookin 原生框架，同时更新生成的插件注册产物，不能继续使用添加插件之前的旧框架。Info.plist 和 Engine 注册要求相同。
-
-#### 预编译 Flutter 宿主通过 Git 安装原生插件
-
-宿主使用预编译 Flutter 框架时，可在原生 Podfile 的应用 target 中直接声明：
-
-```ruby
-pod "FlutterLookin",
-    :git => "https://github.com/zhangjie579/FlutterLookin",
-    :commit => "<包含根目录 FlutterLookin.podspec 的提交 SHA>",
-    :configurations => $configurations_develop
-```
-
-Git 依赖要求仓库根目录存在 `FlutterLookin.podspec`。原来的 `cdbe940d10636d50dc63233277651826eefd813a` 尚未包含根目录文件，不能用于这种安装方式，需要先提交并推送本次改动，再填入新的完整提交 SHA。宿主的 `$configurations_develop` 应包含需要检查的内测构建配置。
-
-执行宿主项目的 `pod install` 后，在实际运行 Flutter 页面的 Engine 上注册原生插件。以下为 Swift 宿主示例，插件本身使用 Objective-C 实现：
-
-```swift
+#if FLUTTERLOOKIN_BONJOUR
 import FlutterLookin
+#endif
 
+flutterEngine.run()
+GeneratedPluginRegistrant.register(with: flutterEngine) // 保留项目原有流程
+#if FLUTTERLOOKIN_BONJOUR
 if !flutterEngine.hasPlugin("FlutterLookinPlugin"),
    let registrar = flutterEngine.registrar(forPlugin: "FlutterLookinPlugin") {
   FlutterLookinPlugin.register(with: registrar)
 }
+#endif
 ```
 
-这是安装原生 Bonjour 广播的方式，Flutter 模块中的 Dart 依赖、`FlutterLookin.start`、全屏截图 key 和宿主 Info.plist 配置仍需保留。原生 pod 本身不采集 Flutter 组件树。若已经通过 `install_all_flutter_pods` 从源码安装该插件，请沿用 podhelper 自动安装方式，避免再声明另一个 Git 来源。Sawa 宿主可按现有 `$enableFlutterDebug` 分支区分这两种安装方式。
+同样只在安装此 pod 的宿主构建配置中定义 `FLUTTERLOOKIN_BONJOUR`。FlutterBoost 等集成层若已注册其他插件，沿用其流程并单独注册 FlutterLookin。若宿主使用预编译 XCFramework，Flutter 模块仍需包含 Dart 依赖；原生宿主按上述方式另行安装和注册此 pod，更新对应模式的 Flutter 框架产物。生成的 iOS 插件注册代码不会包含 FlutterLookin。
+
+#### 通过 Git 安装原生 pod
+
+本地 `:path` 也可替换为：
+
+```ruby
+pod 'FlutterLookin',
+    :git => 'https://github.com/zhangjie579/FlutterLookin',
+    :commit => '<包含根目录 FlutterLookin.podspec 的提交 SHA>',
+    :configurations => ['Release']
+```
+
+Git 依赖使用仓库根目录的 podspec。自定义内测配置可替换或扩充 `['Release']`，并为相同配置设置 Swift 编译条件。Dart 侧仍需调用 `FlutterLookin.start(enabled: true, screenshotKey: screenshotKey)`；原生 pod 本身不启动 HTTP 服务。
 
 #### 确认安装是否生效
 
-- 宿主 `Podfile.lock` 应出现 `FlutterLookin`。自动注册方式下，生成的插件注册代码应包含 `FlutterLookinPlugin`；Git 手动接入方式下，由宿主注册到实际 Engine。
-- Release 启动后若日志出现 `MissingPluginException`，检查是否已完整安装原生插件，以及插件是否注册到了实际运行 Dart 的 Engine。
-- 若日志提示缺少 `NSBonjourServices` 或 `NSLocalNetworkUsageDescription`，检查实际宿主 target 的 Info.plist。未完成 Bonjour 配置时 HTTP 服务仍可手动连接。
+- 手动接入 Bonjour 的宿主 `Podfile.lock` 应出现 `FlutterLookin`；生成的插件注册文件不应再包含 iOS `FlutterLookinPlugin`。
+- Release 启动后若日志出现 `MissingPluginException`，检查原生 pod 是否安装到当前配置，以及是否注册到了实际运行 Dart 的 Engine。HTTP 服务仍可手动连接。
+- 若日志提示缺少 `NSBonjourServices` 或 `NSLocalNetworkUsageDescription`，检查实际宿主 target 的 Info.plist。
 
 ### 可选的 Dart HTTP 入口
 
