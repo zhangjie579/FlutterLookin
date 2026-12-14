@@ -411,15 +411,14 @@ final class Inspector: ObservableObject {
   func commandDoubleClick(_ id: Int) {
     guard !measure else { return }
     choose(id)
-    toggleFold(id, inPlace: true)
+    toggleFold(id)
   }
 
-  func toggleFold(_ id: Int, inPlace: Bool = false) {
+  func toggleFold(_ id: Int) {
     guard rows.contains(where: { $0.id == id && $0.branch && !$0.expandedForSearch }) else {
       return
     }
     if folded.contains(id) { folded.remove(id) } else { folded.insert(id) }
-    if inPlace { inPlaceFoldRevision = treeRevision }
   }
 
   @Published var rows = [TreeRow]()
@@ -538,7 +537,18 @@ final class Inspector: ObservableObject {
   // Hide descendants behind a single boundary. Marking every descendant
   // folded would force the user to reopen each Flutter wrapper separately.
   func foldBranches(atDepth depth: Int) {
-    folded = Set(rows.lazy.filter { $0.branch && $0.depth == depth }.map(\.id))
+    folded = branches(atDepth: depth)
+  }
+
+  func setAllBranchesExpanded(_ expanded: Bool) {
+    let next = expanded ? [] : branches(atDepth: 0)
+    guard next != folded else { return }
+    folded = next
+    inPlaceFoldRevision = treeRevision
+  }
+
+  private func branches(atDepth depth: Int) -> Set<Int> {
+    Set(rows.lazy.filter { $0.branch && $0.depth == depth }.map(\.id))
   }
 
   // The visible IDs are in preorder, with filtered wrappers omitted. Fold

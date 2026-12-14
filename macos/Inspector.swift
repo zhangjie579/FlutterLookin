@@ -131,12 +131,12 @@ private struct Tree: View {
           .foregroundStyle(.secondary).font(.caption)
         Spacer()
         Button {
-          model.foldBranches(atDepth: 0)
+          model.setAllBranchesExpanded(false)
         } label: {
           Image(systemName: "arrow.up.and.down.text.horizontal")
         }.help("全部折叠")
         Button {
-          model.folded = []
+          model.setAllBranchesExpanded(true)
         } label: {
           Image(systemName: "list.bullet.indent")
         }.help("全部展开")
@@ -181,7 +181,7 @@ private struct Tree: View {
     return HStack(spacing: 5) {
       if r.branch {
         Button {
-          model.toggleFold(r.id, inPlace: true)
+          model.toggleFold(r.id)
         } label: {
           Image(systemName: "chevron.right")
             .font(.system(size: 10, weight: .bold))

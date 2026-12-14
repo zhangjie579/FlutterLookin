@@ -78,15 +78,18 @@ func checkStationaryFold(opening: Bool = false) {
   }
 }
 m.doubleFocus = true
+m.choose(3)
 canvas.update(m)
 let groupCenter = canvas.projectedCenter(4)!
+let initialReveal = m.reveal
 stageClick(1, at: groupCenter)
 canvas.update(m)
 precondition(m.rows.count == 3 && canvas.projectedCenter(4) == groupCenter)
 stageClick(2, at: CGPoint(x: groupCenter.x + 2, y: groupCenter.y))
 checkStationaryFold(opening: true)
 RunLoop.main.run(until: Date(timeIntervalSinceNow: NSEvent.doubleClickInterval + 0.1))
-precondition(m.selected == 10 && m.rows.map(\.id) == Array(2...10) && m.folded == [10])
+precondition(m.selected == 10 && m.reveal == initialReveal + 1)
+precondition(m.rows.map(\.id) == Array(2...10) && m.folded == [10])
 precondition(canvas.projectedCenter(4) == groupCenter)
 canvas.rotate(161, 0)
 let exposed = canvas.projectedCenter(4)!
@@ -112,42 +115,26 @@ print("PASS: Command double-click folds with the plain double-click action set t
 func foldingLayers(_ key: String) -> [CALayer] {
   (canvas.layer?.sublayers ?? []).filter { $0.animation(forKey: key) != nil }
 }
-if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-  canvas.rotate(172, 0)
-  let anchor = canvas.projectedCenter(4)
-  m.doubleClick(4)
-  canvas.update(m)
-  precondition(anchor != nil && canvas.projectedCenter(4) == anchor)
-  precondition(!foldingLayers("fold.transform").isEmpty)
-  for layer in foldingLayers("fold.transform") {
-    let motion = layer.animation(forKey: "fold.transform") as! CAKeyframeAnimation
-    let points = (motion.values as! [NSValue]).map { value -> CGPoint in
-      let t = value.caTransform3DValue
-      return CGPoint(x: t.m41 / t.m44, y: t.m42 / t.m44)
-    }
-    let start = points.first!, end = points.last!
-    precondition(points.allSatisfy { point in
-      (min(start.x, end.x) - 0.001...max(start.x, end.x) + 0.001).contains(point.x)
-        && (min(start.y, end.y) - 0.001...max(start.y, end.y) + 0.001).contains(point.y)
-    })
-  }
-  m.folded.insert(4)
-  canvas.update(m)
-  precondition(canvas.projectedCenter(4) == anchor)
-  let departing = foldingLayers("fold.opacity").filter { $0.opacity == 0 }
-  precondition(!departing.isEmpty)
-  step()
-  precondition(departing.allSatisfy { $0.superlayer == nil })
-}
-m.choose(3)
+canvas.rotate(172, 0)
 let disclosureCenter = canvas.projectedCenter(4)!
-for opening in [true, false, true, false] {
-  m.toggleFold(4, inPlace: true)
-  checkStationaryFold(opening: opening)
-  precondition(canvas.projectedCenter(4) == disclosureCenter)
-  precondition(m.folded == (opening ? [10] : [4, 10]) && m.selected == 3)
+let adjacentCenter = canvas.projectedCenter(3)!
+for action in [m.doubleClick, m.toggleFold, m.commandDoubleClick] {
+  m.choose(4)
+  for opening in [true, false, true, false] {
+    action(4)
+    checkStationaryFold(opening: opening)
+    precondition(canvas.projectedCenter(4) == disclosureCenter)
+    precondition(canvas.projectedCenter(3) == adjacentCenter)
+    precondition(m.folded == (opening ? [10] : [4, 10]) && m.selected == 4)
+  }
 }
-print("PASS: repeated disclosure clicks keep the preview in place and preserve selection")
+for key in [UInt16(124), 123, 124, 123] {
+  m.navigateTree(key)
+  checkStationaryFold(opening: key == 124)
+  precondition(canvas.projectedCenter(4) == disclosureCenter)
+  precondition(canvas.projectedCenter(3) == adjacentCenter)
+}
+print("PASS: row, arrow, Command, and keyboard fold stay in place during rapid toggles in a rotated preview")
 
 let blank = CGPoint(x: 5, y: 5)
 precondition(canvas.hits(blank).isEmpty)
@@ -353,14 +340,14 @@ for x in [0, 80, 160] {
 }
 cards["nodes"] = nodes
 m.install(try! Snapshot(JSONSerialization.data(withJSONObject: cards)), offline: true)
-for (spatial, command) in [(false, false), (true, false), (true, true)] {
+for spatial in [false, true] {
   m.spatial = spatial
   m.foldBranches(atDepth: 0)
   step()
   let middle = canvas.projectedCenter(0)!
-  stageClick(1, at: middle, command: command)
-  if !command { precondition(m.selected == 8) }
-  stageClick(2, at: middle, command: command)
+  stageClick(1, at: middle, command: false)
+  precondition(m.selected == 8)
+  stageClick(2, at: middle, command: false)
   checkStationaryFold(opening: spatial)
   precondition(m.selected == 8 && m.rows.map(\.id) == [0, 1, 6, 7, 8, 9, 11])
   precondition(m.folded == [1, 9, 11])
@@ -369,10 +356,59 @@ for (spatial, command) in [(false, false), (true, false), (true, true)] {
   stageClick(1, at: canvas.projectedCenter(11)!, command: false)
   precondition(m.selected == 13 && m.folded == [1, 9, 14] && m.rows.contains { $0.id == 8 })
 }
+m.folded = [0, 1, 11]
+m.choose(0)
+step()
+let gridCenter = canvas.projectedCenter(0)!
+let gridReveal = m.reveal
+stageClick(1, at: gridCenter)
+stageClick(2, at: gridCenter)
+checkStationaryFold(opening: true)
+precondition(m.rows.map(\.id) == [0, 1, 6, 7, 8, 9, 11])
+precondition(m.folded == [1, 9, 11] && m.selected == 8 && m.reveal == gridReveal + 1)
+m.folded = [0, 1, 11]
+step()
+m.doubleClick(0)
+checkStationaryFold(opening: true)
+let branchRows = m.rows.map(\.id)
+precondition(branchRows.contains(10) && !branchRows.contains(3) && !branchRows.contains(13))
+precondition(m.folded == [1, 11])
+step()
+m.toggleFold(0)
+canvas.update(m)
+// Reopen while the disappearing child layers are still in flight.
+m.toggleFold(0)
+checkStationaryFold(opening: true)
+precondition(m.rows.map(\.id) == branchRows && m.folded == [1, 11])
+print("PASS: Command double-click opens only the hit path, while tree controls open the selected branch")
+
+for _ in 0..<3 {
+  m.setAllBranchesExpanded(false)
+  checkStationaryFold()
+  precondition(m.rows.map(\.id) == [0] && canvas.projectedCenter(0) == gridCenter)
+  m.setAllBranchesExpanded(true)
+  checkStationaryFold(opening: true)
+  precondition(m.rows.count == nodes.count && canvas.projectedCenter(0) == gridCenter)
+}
+print("PASS: repeated toolbar collapse and expand use the final preview positions")
+
 m.foldBranches(atDepth: 0)
 m.revealRegion(0, in: 0)
 precondition(m.rows.map(\.id) == [0, 1, 6, 11] && m.folded == [1, 6, 11])
 print("PASS: picking one card exposes only its image path and preserves adjacent branches")
+
+canvas.update(m)
+let neighborTextureDeadline = Date(timeIntervalSinceNow: 2)
+while (!canvas.hasContent(1) || !canvas.hasContent(11)) && Date() < neighborTextureDeadline { step() }
+precondition(canvas.hasContent(1) && canvas.hasContent(11))
+for _ in 0..<4 {
+  m.toggleFold(6)
+  canvas.update(m)
+  // Check before the asynchronous texture loader can run on the main queue.
+  precondition(canvas.hasContent(1) && canvas.hasContent(11))
+  if !m.folded.contains(6) { precondition(!canvas.hasContent(6)) }
+}
+print("PASS: neighboring groups keep their textures throughout repeated folds")
 
 var largeTree = obj
 largeTree["nodes"] = (0..<320).map { id -> JSON in
@@ -385,11 +421,19 @@ largeTree["nodes"] = (0..<320).map { id -> JSON in
 }
 m.install(try! Snapshot(JSONSerialization.data(withJSONObject: largeTree)), offline: true)
 m.spatial = true
-m.folded = []
+m.setAllBranchesExpanded(false)
 step()
-m.folded = [0]
-canvas.update(m)
-precondition(canvas.drawnCount == 1 && foldingLayers("fold.transform").isEmpty)
+canvas.rotate(95, 0)
+let largeRootCenter = canvas.projectedCenter(0)!
+for _ in 0..<3 {
+  m.setAllBranchesExpanded(true)
+  canvas.update(m)
+  precondition(canvas.drawnCount == 320 && foldingLayers("fold.transform").isEmpty)
+  precondition(canvas.projectedCenter(0) == largeRootCenter)
+  m.setAllBranchesExpanded(false)
+  checkStationaryFold()
+  precondition(canvas.drawnCount == 1 && canvas.projectedCenter(0) == largeRootCenter)
+}
 m.hidden = [1]
 canvas.update(m)
 step()

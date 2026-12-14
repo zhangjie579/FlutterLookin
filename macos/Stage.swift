@@ -11,6 +11,10 @@ struct Preview: NSViewRepresentable {
 // The 3D camera projects each widget plane with a perspective transform.
 // Hit testing solves the same transform back to local coordinates.
 final class Stage: NSView {
+  enum TextureKind {
+    case group, glyphs
+  }
+
   struct Plane {
     let id: Int
     let rect: CGRect
@@ -29,15 +33,8 @@ final class Stage: NSView {
     var paints = [Int]()
     var expanded = false
     var collapsed = false
+    var textureKind: TextureKind?
     var transform = CATransform3DIdentity
-
-    var displayed: Plane {
-      guard layer.animation(forKey: "fold.transform") != nil,
-        let transform = layer.presentation()?.transform else { return self }
-      var copy = self
-      copy.transform = transform
-      return copy
-    }
 
     func project(_ point: CGPoint) -> CGPoint {
       let t = transform
@@ -78,8 +75,6 @@ final class Stage: NSView {
     return queue
   }()
   private var textureRender: Operation?
-  private var departingPlanes = [Plane]()
-  private var foldGeneration = 0
   private static let animatedPlaneLimit = 256
   private var ids = [Int](), hiddenIDs = Set<Int>()
   private var focus: Int?
@@ -98,7 +93,7 @@ final class Stage: NSView {
   private var tracking: NSTrackingArea?
   private var pendingPick: Timer?
   private var commandTarget: Int?
-  private var regionHit: Int?
+  private var commandChild: Int?
   private var openedRegion = false
   private var lastCandidates = [Int]()
   private var active: Int?, hover: Int?, pinned: Int?
@@ -149,23 +144,24 @@ final class Stage: NSView {
     model = m
     guard let frame = m.snapshot else { return }
     let merge = frame.buildMode == "release" && m.mergeReleaseRenderObjects
+    let sameSnapshot = snapshot === frame
+    let sameHidden = hiddenIDs == m.hidden
     let refresh =
-      snapshot !== frame || ids != m.visible || hiddenIDs != m.hidden || focus != m.focus
+      !sameSnapshot || ids != m.visible || !sameHidden || focus != m.focus
       || folded != m.displayedFolded || spatial != m.spatial || mergeRenderObjects != merge
     let reset = seed != m.resetID || snapshot == nil
     let straighten = freeRotation && !m.freeRotation
     let geometry = refresh || spacing != m.spacing || zoom != m.zoom || reset || straighten
-    let folding = snapshot === frame && spatial && m.spatial && !reset && !straighten
-      && ids == m.visible && hiddenIDs == m.hidden && focus == m.focus && folded != m.displayedFolded
-    let inPlaceFold = folding && m.inPlaceFoldRevision == m.treeRevision
-    let animateFold = folding
-      && planes.count + departingPlanes.count <= Self.animatedPlaneLimit
-      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let previousPlanes = animateFold ? planes + departingPlanes : []
+    let folding = sameSnapshot && spatial && m.spatial && !reset && !straighten
+      && ids == m.visible && sameHidden && focus == m.focus && folded != m.displayedFolded
+    let previousCount = planes.count
+    let previousIDs = folding && previousCount <= Self.animatedPlaneLimit
+      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? Set(planes.map(\.id)) : nil
     if geometry || m.measure || active != m.selected {
       pendingPick?.invalidate()
       pendingPick = nil
       commandTarget = nil
+      commandChild = nil
     }
     if reset { pan = .zero }
     if straighten || reset {
@@ -192,21 +188,6 @@ final class Stage: NSView {
     borders = m.borders
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for plane in previousPlanes {
-      // Only sample a presentation layer when interrupting real motion.
-      // A newly attached layer may still present its initial identity transform.
-      if let motion = plane.layer.animation(forKey: "fold.transform") as? CAKeyframeAnimation {
-        let start = (motion.values?.first as? NSValue)?.caTransform3DValue
-        let current = plane.layer.presentation()?.transform
-        plane.layer.transform = current.flatMap { CATransform3DIsIdentity($0) ? nil : $0 }
-          ?? start ?? plane.layer.transform
-      }
-      if plane.layer.animation(forKey: "fold.opacity") != nil,
-        let displayed = plane.layer.presentation() { plane.layer.opacity = displayed.opacity }
-      if plane.outline.animation(forKey: "fold.opacity") != nil,
-        let displayed = plane.outline.presentation() { plane.outline.opacity = displayed.opacity }
-      if plane.id >= 0 { plane.outline.path = outline(for: plane, transform: plane.layer.transform) }
-    }
     if refresh {
       snapshot = frame
       ids = m.visible
@@ -214,146 +195,39 @@ final class Stage: NSView {
       focus = m.focus
       folded = m.displayedFolded
       mergeRenderObjects = merge
-      build(frame)
+      build(frame, reuseTextures: sameSnapshot && sameHidden)
     }
     // Folding changes the depth of the layers, not the preview camera's fit.
     if reset || (refresh && !folding) { fitDepth = maxDepth }
     if geometry { project(restyle: true) }
-    // Full-tree transitions can otherwise send thousands of keyframes and
-    // layers to Core Animation in the same event as the tree update.
-    if animateFold && previousPlanes.count + planes.count <= Self.animatedPlaneLimit {
-      animateFolding(from: previousPlanes, in: frame, inPlace: inPlaceFold)
+    if let previousIDs, previousCount + planes.count <= Self.animatedPlaneLimit {
+      fadeInNewPlanes(previousIDs: previousIDs)
     }
     if repaint && !geometry { style() }
     CATransaction.commit()
   }
 
-  private func animateFolding(from previous: [Plane], in frame: Snapshot, inPlace: Bool) {
-    func indexed(_ values: [Plane]) -> [Int: Plane] {
-      var result = [Int: Plane]()
-      for plane in values where plane.id >= 0 && result[plane.id] == nil {
-        result[plane.id] = plane
-      }
-      return result
-    }
-    let old = indexed(previous)
-    func ancestor(of plane: Plane, in candidates: [Int: Plane]) -> Plane? {
-      var id = frame.nodes[plane.id].parent
-      while id >= 0 {
-        if let ancestor = candidates[id] { return ancestor }
-        id = frame.nodes[id].parent
-      }
-      return nil
-    }
-    func onPlane(_ plane: Plane, of ancestor: Plane, transform: CATransform3D) -> CATransform3D {
-      CATransform3DTranslate(
-        transform, plane.rect.minX - ancestor.rect.minX, plane.rect.minY - ancestor.rect.minY, 0)
-    }
-    func animate(_ layer: CALayer, key: String, from: Any, to: Any) {
-      let motion = CABasicAnimation(keyPath: key)
-      motion.fromValue = from
-      motion.toValue = to
-      motion.duration = inPlace ? 0.30 : 0.22
-      motion.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      layer.add(motion, forKey: "fold." + key)
-    }
-    if inPlace {
-      for plane in planes where plane.id >= 0 && old[plane.id] == nil {
-        animate(plane.layer, key: "opacity", from: 0.25, to: 1)
-        animate(plane.outline, key: "opacity", from: 0.25, to: 1)
-      }
-      return
-    }
-    let new = indexed(planes)
-
-    func move(_ layer: CALayer, from start: CATransform3D, to end: CATransform3D) {
-      guard !CATransform3DEqualToTransform(start, end) else { return }
-      // Interpolate the planar projection directly. Decomposing a perspective
-      // matrix into rotation and scale can take a different route near edge-on.
-      let motion = CAKeyframeAnimation(keyPath: "transform")
-      motion.calculationMode = .discrete
-      motion.duration = 0.22
-      let steps = 32
-      motion.values = (0...steps).map { step in
-        let fraction = CGFloat(step) / CGFloat(steps)
-        let eased = fraction * fraction * (3 - 2 * fraction)
-        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * eased }
-        return NSValue(caTransform3D: CATransform3D(
-          m11: mix(start.m11, end.m11), m12: mix(start.m12, end.m12), m13: 0,
-          m14: mix(start.m14, end.m14),
-          m21: mix(start.m21, end.m21), m22: mix(start.m22, end.m22), m23: 0,
-          m24: mix(start.m24, end.m24),
-          m31: 0, m32: 0, m33: 1, m34: 0,
-          m41: mix(start.m41, end.m41), m42: mix(start.m42, end.m42), m43: 0,
-          m44: mix(start.m44, end.m44)))
-      }
-      layer.add(motion, forKey: "fold.transform")
-    }
-
-    for plane in planes where plane.id >= 0 {
-      if let prior = old[plane.id] {
-        let transform = prior.layer.transform
-        move(plane.layer, from: transform, to: plane.transform)
-        if !CATransform3DEqualToTransform(transform, plane.transform), let path = prior.outline.path,
-          let destination = plane.outline.path
-        {
-          animate(plane.outline, key: "path", from: path, to: destination)
-        }
-        if prior.layer.opacity < 1 { animate(plane.layer, key: "opacity", from: prior.layer.opacity, to: 1) }
-        if prior.outline.opacity < 1 { animate(plane.outline, key: "opacity", from: prior.outline.opacity, to: 1) }
-      } else if let parent = ancestor(of: plane, in: old) {
-        let start = onPlane(plane, of: parent, transform: parent.layer.transform)
-        move(plane.layer, from: start, to: plane.transform)
-        if let destination = plane.outline.path {
-          animate(plane.outline, key: "path", from: outline(for: plane, transform: start), to: destination)
-        }
-        animate(plane.layer, key: "opacity", from: 0, to: 1)
-        animate(plane.outline, key: "opacity", from: 0, to: 1)
-      }
-    }
-    let leaving = previous.filter { $0.id >= 0 && new[$0.id] == nil }
-    for plane in leaving {
-      guard let parent = ancestor(of: plane, in: new) else { continue }
-      let start = plane.layer.transform
-      let end = onPlane(plane, of: parent, transform: parent.transform)
-      let oldPath = plane.outline.path
-      let endPath = outline(for: plane, transform: end)
-      let opacity = plane.layer.opacity
-      let outlineOpacity = plane.outline.opacity
-      layer?.addSublayer(plane.layer)
-      layer?.addSublayer(plane.outline)
-      plane.layer.transform = end
-      plane.outline.path = endPath
-      plane.layer.opacity = 0
-      plane.outline.opacity = 0
-      move(plane.layer, from: start, to: end)
-      if let oldPath { animate(plane.outline, key: "path", from: oldPath, to: endPath) }
-      animate(plane.layer, key: "opacity", from: opacity, to: 0)
-      animate(plane.outline, key: "opacity", from: outlineOpacity, to: 0)
-      departingPlanes.append(plane)
-    }
-    guard !departingPlanes.isEmpty else { return }
-    let generation = foldGeneration
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) { [weak self] in
-      guard let self, self.foldGeneration == generation else { return }
-      self.clearDepartures()
+  private func fadeInNewPlanes(previousIDs: Set<Int>) {
+    // Fold transitions use the final projection for both drawing and hit testing.
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 0.25
+    fade.toValue = 1
+    fade.duration = 0.30
+    fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    for plane in planes where plane.id >= 0 && !previousIDs.contains(plane.id) {
+      plane.layer.add(fade, forKey: "fold.opacity")
+      plane.outline.add(fade, forKey: "fold.opacity")
     }
   }
 
-  private func clearDepartures() {
-    foldGeneration += 1
-    for plane in departingPlanes {
-      plane.layer.removeFromSuperlayer()
-      plane.outline.removeFromSuperlayer()
-    }
-    departingPlanes = []
-  }
-
-  private func build(_ frame: Snapshot) {
+  private func build(_ frame: Snapshot, reuseTextures: Bool) {
     textureRender?.cancel()
     textureRender = nil
-    clearDepartures()
+    var previousTextures = [Int: (kind: TextureKind, contents: Any)]()
     for plane in planes {
+      if reuseTextures, let kind = plane.textureKind, let contents = plane.surface.contents {
+        previousTextures[plane.id] = (kind, contents)
+      }
       plane.layer.removeFromSuperlayer()
       plane.outline.removeFromSuperlayer()
     }
@@ -475,9 +349,9 @@ final class Stage: NSView {
       } else if flat {
         if p.id == -1 { group(surface, p.rect, frame) }
       } else if p.collapsed || (p.id >= 0 && frame.nodes[p.id].name == "Tab" && !p.expanded) {
-        textureRequests.append(TextureRequest(id: p.id, surface: surface, group: true))
+        planes[index].textureKind = .group
       } else if p.glyphs && p.paints.isEmpty && !p.expanded {
-        textureRequests.append(TextureRequest(id: p.id, surface: surface, group: false))
+        planes[index].textureKind = .glyphs
       } else if (!p.expanded && p.paints.isEmpty && p.id >= 0 && canCropLeaf(frame.nodes[p.id]))
         || (p.id == -1 && planes.count == 1 && hiddenIDs.isEmpty)
       {
@@ -501,6 +375,14 @@ final class Stage: NSView {
           {
             surface.cornerRadius = min(CGFloat(radius), p.rect.height / 2)
           }
+        }
+      }
+      if let kind = planes[index].textureKind {
+        // Keep completed textures visible across the same snapshot's tree updates.
+        if let previous = previousTextures[p.id], previous.kind == kind {
+          surface.contents = previous.contents
+        } else {
+          textureRequests.append(TextureRequest(id: p.id, surface: surface, kind: kind))
         }
       }
       tile.addSublayer(surface)
@@ -554,7 +436,7 @@ final class Stage: NSView {
     let id: Int
     // The worker passes the destination through. Only the main queue mutates it.
     let surface: CALayer
-    let group: Bool
+    let kind: TextureKind
   }
 
   private func loadTextures(_ requests: [TextureRequest], from frame: Snapshot, hiding hidden: Set<Int>) {
@@ -564,7 +446,7 @@ final class Stage: NSView {
       guard let operation else { return }
       for request in requests {
         guard !operation.isCancelled else { return }
-        let image = request.group
+        let image = request.kind == .group
           ? frame.groupImage(request.id, hiding: hidden)
           : frame.isolatedGlyphs(request.id)
         guard let image else { continue }
@@ -686,11 +568,6 @@ final class Stage: NSView {
   private func project(restyle: Bool = false) {
     guard !crop.isEmpty, bounds.width > 1, bounds.height > 1 else { return }
     fitted = bounds.size
-    clearDepartures()
-    for plane in planes {
-      plane.layer.removeAnimation(forKey: "fold.transform")
-      plane.outline.removeAnimation(forKey: "fold.path")
-    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let q = spatial ? orientation : Self.front
@@ -703,16 +580,19 @@ final class Stage: NSView {
     scale = max(
       0.001,
       min((bounds.width - 72) / width, (bounds.height - 72) / (crop.height + extent * 0.15)) * zoom)
-    // Keep the entire stack in front of the camera, even at maximum spacing.
-    let farthest = max(extent / 2, CGFloat(maxDepth) * gap - extent / 2)
-    let radius = hypot(hypot(crop.width, crop.height) / 2, farthest)
-    let inverseDistance: CGFloat = spatial ? 1 / max(3400, radius * 3) : 0
+    let radius = hypot(hypot(crop.width, crop.height) / 2, extent / 2)
+    let cameraDistance = max(3400, radius * 3)
+    let inverseDistance: CGFloat = spatial ? 1 / cameraDistance : 0
+    let depthLimit = cameraDistance / 3
     let center = CGPoint(x: bounds.midX + pan.x, y: bounds.midY + pan.y)
     let xW = -x.z * inverseDistance
     let yW = -y.z * inverseDistance
     for i in planes.indices {
       let p = planes[i]
-      let delta = CGFloat(p.depth) * gap - extent / 2
+      let depth = CGFloat(p.depth) * gap - extent / 2
+      // Compress depth beyond the fitted camera's range without moving the camera.
+      let excess = max(0, depth - depthLimit)
+      let delta = excess > 0 ? depthLimit + depthLimit * (excess / (depthLimit + excess)) : depth
       let origin = x * (p.rect.minX - crop.midX) + y * (p.rect.minY - crop.midY) + z * delta
       let w = 1 - origin.z * inverseDistance
       var t = CATransform3DIdentity
@@ -775,14 +655,13 @@ final class Stage: NSView {
   func hits(_ point: CGPoint) -> [Int] {
     let matches = planes.filter { p in
       guard p.id >= 0 else { return false }
-      let displayed = p.displayed
-      guard let local = displayed.unproject(point) else { return false }
+      guard let local = p.unproject(point) else { return false }
       let screen = CGPoint(x: local.x + p.rect.minX, y: local.y + p.rect.minY)
       if p.layoutMarker {
         guard !p.outline.isHidden,
           snapshot?.nativeMasks.contains(where: { $0.contains(screen) }) != true
         else { return false }
-        return outline(for: displayed, transform: displayed.transform).copy(
+        return outline(for: p, transform: p.transform).copy(
           strokingWithWidth: 8, lineCap: .round, lineJoin: .round, miterLimit: 1
         ).contains(point)
       }
@@ -815,7 +694,7 @@ final class Stage: NSView {
     pendingPick = nil
     if event.buttonNumber != 0 || !event.clickCount.isMultiple(of: 2) {
       commandTarget = nil
-      regionHit = nil
+      commandChild = nil
       openedRegion = false
     }
     window?.makeFirstResponder(self)
@@ -852,7 +731,7 @@ final class Stage: NSView {
   private func descendant(at location: CGPoint, in group: Int, model: Inspector) -> Int? {
     guard let frame = snapshot, folded.contains(group),
       let plane = planes.first(where: { $0.id == group }),
-      let local = plane.displayed.unproject(location) else { return nil }
+      let local = plane.unproject(location) else { return nil }
     let source = CGPoint(x: local.x + plane.rect.minX, y: local.y + plane.rect.minY)
     return ids.last { id in
       id > group && id < frame.nodes[group].end && !model.isHidden(id)
@@ -863,14 +742,14 @@ final class Stage: NSView {
   // Keep the first hit while distinguishing a Command pick from a double-click.
   private func deferPick(_ id: Int, target: Int, region: Bool = false) {
     commandTarget = target
-    regionHit = region ? id : nil
+    commandChild = region ? id : nil
     pendingPick = Timer.scheduledTimer(
       withTimeInterval: NSEvent.doubleClickInterval, repeats: false
     ) { [weak self] _ in
       guard let self, let m = self.model else { return }
       self.pendingPick = nil
       self.commandTarget = nil
-      self.regionHit = nil
+      self.commandChild = nil
       guard m.snapshot === self.snapshot, !m.measure, m.displayedFolded == self.folded,
         m.selected == self.active else { return }
       if region { m.revealRegion(id, in: target) } else { m.choose(id, fromStage: true) }
@@ -885,13 +764,13 @@ final class Stage: NSView {
     let choices = hits(location)
     let command = event.modifierFlags.contains(.command) || commandTarget != nil
     if double && command {
-      let target = commandTarget ?? choices.first(where: branches.contains) ?? choices.first
-      let child = regionHit
+      let target = commandTarget ?? choices.first(where: branches.contains)
+      let child = commandChild
       commandTarget = nil
-      regionHit = nil
+      commandChild = nil
       openedRegion = false
       guard let target else { return }
-      if folded.contains(target) && branches.contains(target) {
+      if folded.contains(target) {
         m.revealRegion(child ?? descendant(at: location, in: target, model: m) ?? target, in: target)
       } else {
         m.commandDoubleClick(target)
