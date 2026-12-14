@@ -142,6 +142,7 @@ final class Snapshot {
   let engine: String
   let nativeMasks: [CGRect]
   let tracked: Bool
+  let buildMode: String?
   let warning: String
   init(_ bytes: Data) throws {
     guard let obj = try JSONSerialization.jsonObject(with: bytes) as? JSON,
@@ -154,6 +155,7 @@ final class Snapshot {
         intent: .defaultIntent)
     else { throw Failure("快照格式错误或 Flutter 尚未绘制") }
     data = bytes
+    buildMode = obj["buildMode"] as? String
     image = img
     atlas = (obj["atlas"] as? String).flatMap { Data(base64Encoded: $0) }.flatMap {
       CGDataProvider(data: $0 as CFData)
@@ -331,6 +333,10 @@ final class Inspector: ObservableObject {
   }
   @Published var contrast = UserDefaults.standard.object(forKey: "contrast") as? Int ?? 1 {
     didSet { UserDefaults.standard.set(contrast, forKey: "contrast") }
+  }
+  @Published var mergeReleaseRenderObjects =
+    UserDefaults.standard.object(forKey: "mergeReleaseRenderObjects") as? Bool ?? true {
+    didSet { UserDefaults.standard.set(mergeReleaseRenderObjects, forKey: "mergeReleaseRenderObjects") }
   }
   @Published var doubleFocus = UserDefaults.standard.object(forKey: "doubleFocus") as? Bool ?? false
   { didSet { UserDefaults.standard.set(doubleFocus, forKey: "doubleFocus") } }

@@ -317,6 +317,8 @@ dev.pickview.PickViewPlugin.flutterRootNodeWidgetName = "NavigatorExt"
 
 点击齿轮或按 ⌘, 打开设置。外观、颜色格式、图层选中对比度、双击动作和非 UI 组件过滤保存在本机。统计默认关闭，启用后只在本机计数，需手动分享。VM 中转支持通过 Bonjour 自动发现 iOS 模拟器和真机的 Flutter Debug 会话，在顶部设备列表选择即可连接。也可选择本机直连，输入完整的 `ws://127.0.0.1:端口/会话路径/ws`，会自动启用 VM 中转。需要 Debug 应用注册 `ext.pickview.snapshot`。此路径读取 Dart 快照，不提供原生遮挡信息，真机自动创建并在断开时关闭 iproxy 隧道。
 
+“Release 下合并共用 RenderObject 的图层”默认开启：共用同一个 RenderObject 的 Widget 在画布上只显示一层，组件树仍保留所有 Widget；关闭后每个 Widget 单独一层。设置保存在本机，切换立即生效，仅适用于标记为 Release 的快照。Debug、Profile 和未包含构建模式的旧快照保持每个 Widget 一层；已有 Release 应用需要更新 FlutterLookin 并重新构建，以传出构建模式。
+
 ## iOS 接入
 
 iOS 使用纯 Dart 采集。无需添加 CocoaPods 版 PickViewServer。Kotlin 服务依赖 Android Embedding，仅适用于 Android。

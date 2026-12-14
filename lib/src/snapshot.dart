@@ -218,6 +218,9 @@ Future<Map<String, Object?>> capture({
   visit(start, -1);
   final size = view.size;
   final result = <String, Object?>{
+    'buildMode': kReleaseMode
+        ? 'release'
+        : (kProfileMode ? 'profile' : 'debug'),
     'width': size.width,
     'height': size.height,
     'nodes': nodes,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:FlutterLookin/src/snapshot.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -26,6 +27,10 @@ void main() {
       ),
     );
     final snapshot = await capture(includeImage: false);
+    expect(
+      snapshot['buildMode'],
+      kReleaseMode ? 'release' : (kProfileMode ? 'profile' : 'debug'),
+    );
     final nodes = snapshot['nodes'] as List;
     expect(
       nodes.singleWhere(

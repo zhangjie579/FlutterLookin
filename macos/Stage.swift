@@ -65,6 +65,12 @@ final class Stage: NSView {
   private weak var model: Inspector?
   private var snapshot: Snapshot?
   private var planes = [Plane]()
+  private var planeAliases = [Int: Int]()
+  private var mergeRenderObjects = false
+
+  private func planeID(_ id: Int?) -> Int? {
+    id.map { planeAliases[$0] ?? $0 }
+  }
   private let textureQueue: OperationQueue = {
     let queue = OperationQueue()
     queue.qualityOfService = .userInitiated
@@ -142,9 +148,10 @@ final class Stage: NSView {
   func update(_ m: Inspector) {
     model = m
     guard let frame = m.snapshot else { return }
+    let merge = frame.buildMode == "release" && m.mergeReleaseRenderObjects
     let refresh =
       snapshot !== frame || ids != m.visible || hiddenIDs != m.hidden || focus != m.focus
-      || folded != m.displayedFolded || spatial != m.spatial
+      || folded != m.displayedFolded || spatial != m.spatial || mergeRenderObjects != merge
     let reset = seed != m.resetID || snapshot == nil
     let straighten = freeRotation && !m.freeRotation
     let geometry = refresh || spacing != m.spacing || zoom != m.zoom || reset || straighten
@@ -206,6 +213,7 @@ final class Stage: NSView {
       hiddenIDs = m.hidden
       focus = m.focus
       folded = m.displayedFolded
+      mergeRenderObjects = merge
       build(frame)
     }
     // Folding changes the depth of the layers, not the preview camera's fit.
@@ -350,6 +358,7 @@ final class Stage: NSView {
       plane.outline.removeFromSuperlayer()
     }
     planes = []
+    planeAliases = [:]
     maxDepth = 0
     lastCandidates = []
     crop = focus.flatMap { frame.nodes[$0].rect?.intersection(frame.bounds) } ?? frame.bounds
@@ -364,6 +373,7 @@ final class Stage: NSView {
       branches.insert(id)
     }
     var stack = [(end: Int, index: Int)]()
+    var renderPlanes = [Int: Int]()
     // Only the highest intersecting rendered level matters. Keep disjoint
     // siblings on the same plane, even if their Widget paths differ.
     var levels = [[CGRect]]()
@@ -399,14 +409,22 @@ final class Stage: NSView {
       let rect = display.intersection(crop)
       if rect.isNull || rect.isEmpty { continue }
       var owner = parent
+      let renderID = mergeRenderObjects ? n.raw["renderId"] as? Int : nil
       if included.contains(i) {
-        // Depth belongs to the visible Element. findRenderObject() can point
-        // at the same descendant for an entire chain of unrelated wrappers.
-        planes[parent].expanded = true
-        owner = appendPlane(i, rect)
-        planes[owner].layoutMarker = marker
+        // Release has no creation locations to distinguish wrapper widgets.
+        // Keep one visible plane for each shared RenderObject, while retaining
+        // every Element in the tree and mapping its selection to that plane.
+        if let renderID, let existing = renderPlanes[renderID] {
+          owner = existing
+          planeAliases[i] = planes[owner].id
+        } else {
+          planes[parent].expanded = true
+          owner = appendPlane(i, rect)
+          planes[owner].layoutMarker = marker
+          if let renderID { renderPlanes[renderID] = owner }
+        }
         stack.append((n.end, owner))
-        planes[owner].glyphs = isText(n)
+        planes[owner].glyphs = planes[owner].glyphs || isText(n)
         if branches.contains(i) && folded.contains(i) {
           planes[owner].collapsed = true
           skip = n.end
@@ -415,7 +433,9 @@ final class Stage: NSView {
       if !marker && skip <= i && ((frame.atlas != nil && n.raw["solo"] != nil) || n.raw["fill"] != nil) {
         // Filtered framework painters may supply the visuals for a Text or
         // Container. Never assign their pixels to an arbitrary page or scope.
-        if !included.contains(i)
+        if let renderID, let existing = renderPlanes[renderID] {
+          owner = existing
+        } else if !included.contains(i)
           && (parent == 0 || !acceptsPaint(n, on: frame.nodes[planes[parent].id]))
         {
           planes[parent].expanded = true
@@ -602,9 +622,9 @@ final class Stage: NSView {
     return owner.name == "Material" && ["PhysicalModel", "PhysicalShape"].contains(painter.name)
   }
   func isTinted(_ id: Int) -> Bool {
-    planes.first { $0.id == id }?.tint.backgroundColor != nil
+    planes.first { $0.id == planeID(id) }?.tint.backgroundColor != nil
   }
-  func hasContent(_ id: Int) -> Bool { planes.first { $0.id == id }?.hasContent ?? false }
+  func hasContent(_ id: Int) -> Bool { planes.first { $0.id == planeID(id) }?.hasContent ?? false }
   private func group(_ tile: CALayer, _ r: CGRect, _ frame: Snapshot) {
     tile.contents = frame.image
     tile.contentsRect = CGRect(
@@ -639,9 +659,9 @@ final class Stage: NSView {
     let direction = spatial && orientation.act([0, 0, 1]).z < 0 ? -1 : 1
     styledDirection = direction
     for p in planes {
-      let selected = p.id == active
-      let over = p.id == (target ?? hover)
-      let baseline = p.id == pinned
+      let selected = p.id == planeID(active)
+      let over = p.id == planeID(target ?? hover)
+      let baseline = p.id == planeID(pinned)
       let emphasized = selected || over || baseline
       let l = p.layer
       l.sublayers?.first?.isHidden = !textures
@@ -976,7 +996,7 @@ final class Stage: NSView {
     }
   }
   func projectedCenter(_ id: Int) -> CGPoint? {
-    guard let p = planes.first(where: { $0.id == id }) else { return nil }
+    guard let p = planes.first(where: { $0.id == planeID(id) }) else { return nil }
     return p.project(CGPoint(x: p.rect.width / 2, y: p.rect.height / 2))
   }
   func verifyRotation() -> Bool {

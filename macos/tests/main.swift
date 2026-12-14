@@ -829,3 +829,56 @@ for spatial in [false, true] {
 }
 precondition(spacers.nodes[0].rect?.height == 0 && spacers.nodes[1].rect?.width == 0)
 print("PASS: zero-area layout markers in 2D and 3D")
+
+let savedMerge = m.mergeReleaseRenderObjects
+defer { m.mergeReleaseRenderObjects = savedMerge }
+for mode in ["release", "debug", "profile", ""] {
+  var shared = obj
+  shared["buildMode"] = mode.isEmpty ? nil : mode
+  shared["nodes"] = [
+    ["name": "Scope", "parent": -1, "local": true, "renderId": 7, "rect": [0, 0, 100, 100]],
+    ["name": "Text", "parent": 0, "local": true, "renderId": 7, "rect": [0, 0, 100, 100]],
+    ["name": "RichText", "parent": 1, "local": false, "renderId": 7,
+     "rect": [0, 0, 100, 100], "fill": 0xffff_0000],
+    ["name": "ColoredBox", "parent": 0, "local": true, "renderId": 8, "rect": [0, 0, 100, 100]],
+    ["name": "LegacyWidget", "parent": 0, "local": true, "rect": [0, 0, 100, 100]],
+  ] as [JSON]
+  m.install(try! Snapshot(JSONSerialization.data(withJSONObject: shared)), offline: true)
+  m.folded = []
+  m.hidden = []
+  for local in [true, false] {
+    m.local = local
+    for spatial in [true, false] {
+      m.spatial = spatial
+      for merge in [false, true, false, true] {
+        m.mergeReleaseRenderObjects = merge
+        canvas.update(m)
+        let combined = merge && mode == "release"
+        precondition(canvas.drawnCount == (combined ? 3 : (local ? 4 : 5)))
+        if combined {
+          precondition(canvas.projectedCenter(0) == canvas.projectedCenter(1))
+          if spatial { precondition(canvas.hasContent(0)) }
+          m.choose(1)
+          canvas.update(m)
+          precondition(canvas.isTinted(0))
+          // Folding, hiding and focusing must rebuild the shared owner.
+          m.folded = [0]
+          canvas.update(m)
+          precondition(canvas.drawnCount == 1)
+          m.folded = []
+          m.hidden = [1]
+          canvas.update(m)
+          precondition(canvas.projectedCenter(1) == nil)
+          m.hidden = []
+          m.isolate(1)
+          m.folded = []
+          canvas.update(m)
+          precondition(canvas.drawnCount == 1 && canvas.projectedCenter(1) != nil)
+          m.isolate(nil)
+          m.folded = []
+        }
+      }
+    }
+  }
+}
+print("PASS: configurable Release-only RenderObject merging, selection, paint, folding, hiding and focus")

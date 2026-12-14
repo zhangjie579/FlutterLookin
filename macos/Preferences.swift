@@ -55,6 +55,8 @@ struct PreferencesView: View {
         Text("刷新后只显示该组件的最上层子树。留空或未匹配时保留完整页面。").font(.caption).foregroundStyle(.secondary)
         Toggle("隐藏非 UI 的 Widget", isOn: $model.hideNonUI)
         Text("跳过 BlocProvider、BlocBuilder 等包装层，保留子组件。").font(.caption).foregroundStyle(.secondary)
+        Toggle("Release 下合并共用 RenderObject 的图层", isOn: $model.mergeReleaseRenderObjects)
+        Text("开启时共用一个图层，关闭时每个 Widget 单独一层。仅对 Release 应用生效。").font(.caption).foregroundStyle(.secondary)
         Toggle("使用 Flutter VM 中转", isOn: $model.relay)
         Text(
           "iOS 模拟器和真机会出现在设备列表，选择调试会话后开启 VM 中转。真机通过 iproxy 自动转发，需安装 libusbmuxd。Release 请选中 iPhone 后粘贴 HTTP 链接，无需 VM 中转。"
@@ -78,6 +80,7 @@ struct PreferencesView: View {
           model.doubleFocus = false
           model.rootName = ""
           model.hideNonUI = true
+          model.mergeReleaseRenderObjects = true
           model.relay = false
           model.analytics = false
         }
