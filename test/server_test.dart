@@ -11,14 +11,20 @@ void main() {
     final originalPrint = debugPrint;
     String? message;
     late final HttpServer server;
+    Uri? address;
     try {
       debugPrint = (s, {wrapWidth}) => message = s;
-      server = await serve(occupied.port, (_) async => {'width': 320});
+      server = await serve(
+        occupied.port,
+        (_) async => {'width': 320},
+        onListening: (uri) => address = uri,
+      );
     } finally {
       debugPrint = originalPrint;
     }
     addTearDown(() => server.close(force: true));
     expect(server.port, isNot(occupied.port));
+    expect(address.toString(), message!.split(' ').last);
     expect(Uri.parse(message!.split(' ').last).port, server.port);
 
     final client = HttpClient();

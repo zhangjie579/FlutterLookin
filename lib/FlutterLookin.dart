@@ -15,6 +15,12 @@ abstract final class FlutterLookin {
   /// widget. Set to null for the whole onstage hierarchy.
   static String? flutterRootNodeWidgetName;
   static Future<HttpServer>? _server;
+  static Uri? _sessionUri;
+
+  /// Full loopback address after awaiting [start], for internal debug menus.
+  /// Anyone with access to this address can read the current UI.
+  static Uri? get sessionUri => _sessionUri;
+
   static bool _registered = false;
   static GlobalKey? _screenshotKey;
   static const _channel = MethodChannel('dev.pickview/coordinator');
@@ -128,12 +134,16 @@ abstract final class FlutterLookin {
     } else {
       registerWith(enabled: enabled, screenshotKey: screenshotKey);
     }
+    Uri? address;
     final pending = _server = serve(
       port,
       !kDebugMode || Platform.isIOS || dartOnly ? _dartOnly : _snapshot,
+      onListening: (uri) => address = uri,
     );
     try {
       final server = await pending;
+      if (!identical(_server, pending)) return;
+      _sessionUri = address;
       debugPrint(
         Platform.isIOS
             ? 'PickView • iOS USB: iproxy ${server.port}:${server.port}'
@@ -152,6 +162,7 @@ abstract final class FlutterLookin {
       await (await pending).close(force: true);
     } finally {
       _server = null;
+      _sessionUri = null;
     }
   }
 }

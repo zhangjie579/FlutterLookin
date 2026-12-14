@@ -20,7 +20,7 @@ struct InspectorWindow: View {
             set: {
               model.disconnect()
               model.device = $0
-              model.connect()
+              model.connect(promptForHTTP: false)
             })
         ) {
           ForEach(model.devices, id: \.self) { Text(model.deviceLabel($0)).tag($0) }

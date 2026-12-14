@@ -57,7 +57,7 @@ struct PreferencesView: View {
         Text("跳过 BlocProvider、BlocBuilder 等包装层，保留子组件。").font(.caption).foregroundStyle(.secondary)
         Toggle("使用 Flutter VM 中转", isOn: $model.relay)
         Text(
-          "iOS 模拟器和真机会出现在设备列表，选择调试会话后开启 VM 中转。真机通过 iproxy 自动转发，需安装 libusbmuxd。需要应用注册 PickView 扩展。"
+          "iOS 模拟器和真机会出现在设备列表，选择调试会话后开启 VM 中转。真机通过 iproxy 自动转发，需安装 libusbmuxd。Release 请选中 iPhone 后粘贴 HTTP 链接，无需 VM 中转。"
         ).font(
           .caption
         ).foregroundStyle(.secondary)

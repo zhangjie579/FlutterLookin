@@ -121,14 +121,18 @@ enum ADB {
     return [native, dart].compactMap { $0 }
   }
 
-  private static func parseAddress(_ text: String) throws -> URL {
+  static func parseAddress(_ input: String) throws -> URL {
+    // A Release session can be copied directly from the Xcode console.
+    let text = input.range(of: "PickView • ", options: .backwards).map {
+      String(input[$0.upperBound...])
+    } ?? input
     guard
       text.range(
         of: #"^http://127\.0\.0\.1:[0-9]{1,5}/[a-zA-Z0-9_-]+/$"#, options: .regularExpression)
         != nil,
       let url = URL(string: text), let remote = url.port, (1...65535).contains(remote)
     else {
-      throw Failure("请启动对应 Debug 服务，或点击“输入链接”粘贴完整的 PickView 地址")
+      throw Failure("请粘贴完整的 PickView HTTP 地址，包含端口、随机路径和末尾的 /")
     }
     return url
   }

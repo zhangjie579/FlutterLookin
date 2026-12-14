@@ -116,7 +116,8 @@ void main() {
 Release 需要调用 `FlutterLookin.start`，单独调用 `registerWith` 无效。服务仅监听设备回环地址，使用日志中以 `PickView • http://127.0.0.1` 开头的完整地址（含随机路径）。
 
 - Android 宿主需要在主 Manifest 或 `android/app/src/release/AndroidManifest.xml` 中声明 `<uses-permission android:name="android.permission.INTERNET"/>`。在 Mac 端选择 ADB 设备，或按日志提示执行 `adb forward` 后输入完整地址。
-- iPhone 真机使用日志中的 `iproxy` 命令转发实际端口，再在 Mac 端“输入链接”中粘贴完整地址。Release 没有 VM Service 调试会话。
+- iPhone 真机没有 Release VM 会话。Mac 安装 `brew install libusbmuxd` 后，选择 iPhone，点击“输入链接”，粘贴完整 HTTP 地址或整行 PickView 地址日志。客户端自动用 `iproxy` 转发实际端口。已手动转发时请选择“本机直连 · iOS / 已转发”。应用重启后需重新获取地址。
+- 内测包看不到控制台日志时，可在 `await FlutterLookin.start(...)` 后读取 `FlutterLookin.sessionUri`，在内部调试菜单显示或复制。服务未开启或已关闭时返回 `null`。
 - 可采集当前 Isolate 的 Widget 树、文字、布局、截图和图层预览。Release 不采集 Inspector 源码位置和调试属性。使用 `--obfuscate` 会影响类型名和按名称筛选根节点。Android 原生协调器仍仅限 Debug。
 
 #### 使用注意事项

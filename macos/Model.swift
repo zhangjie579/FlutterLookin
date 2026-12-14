@@ -805,7 +805,7 @@ final class Inspector: ObservableObject {
               self.connect()
             } else if current.isEmpty && !oldSessions.isEmpty {
               self.disconnect()
-              self.status = "iPhone 调试会话已结束，请重新启动 Debug 应用"
+              self.status = "iPhone 调试会话已结束。Release 请点击“输入链接”连接 HTTP 服务"
             }
             return
           }
@@ -839,23 +839,31 @@ final class Inspector: ObservableObject {
       }
     }
   }
-  func connect(_ manual: String = "") {
+  func connect(_ manual: String = "", promptForHTTP: Bool = true) {
     if let message = androidDevices.first(where: { $0.serial == device })?.instruction {
       disconnect()
       status = message
       return
     }
-    if manual.isEmpty, let phone = iosDevices[device] {
-      let sessions = iosEndpoints.values.filter { $0.device?.udid == phone.udid }
-      guard sessions.count == 1, let session = sessions.first else {
-        disconnect()
-        status =
-          sessions.isEmpty
-          ? "已找到 \(phone.name)，请在手机前台启动已接入 PickView 的 Flutter Debug 应用，并允许本地网络"
-          : "该设备有多个 Debug 会话，请在设备列表选择具体应用"
+    if let phone = iosDevices[device], !manual.hasPrefix("ws://") {
+      if !manual.isEmpty {
+        do {
+          connectIOS(IOSSession(url: try ADB.parseAddress(manual), device: phone))
+        } catch {
+          status = error.localizedDescription
+        }
         return
       }
-      connectIOS(session)
+      let sessions = iosEndpoints.values.filter { $0.device?.udid == phone.udid }
+      if sessions.count == 1, let session = sessions.first {
+        connectIOS(session)
+      } else {
+        disconnect()
+        status = sessions.isEmpty
+          ? "已找到 \(phone.name)，未发现 VM 会话。Release 请点击“输入链接”粘贴 PickView HTTP 地址"
+          : "该设备有多个 VM 会话，请选择具体应用。Release 请点击“输入链接”"
+        if sessions.isEmpty && promptForHTTP { manualURL() }
+      }
       return
     }
     if manual.isEmpty, let session = iosEndpoints[device] {
@@ -904,17 +912,23 @@ final class Inspector: ObservableObject {
   }
   private func connectIOS(_ session: IOSSession) {
     disconnect()
-    relay = true
+    let http = session.url.scheme == "http"
+    if !http { relay = true }
     loading = true
-    status = "正在连接 iOS…"
+    status = http ? "正在转发 iPhone HTTP 服务…" : "正在连接 iOS…"
     let ticket = generation
     queue.async {
       let result = Result { try IOSForward(session) }
       DispatchQueue.main.async {
         guard ticket == self.generation else { return }
         do {
-          self.iosForward = try result.get()
-          self.vmURL = self.iosForward?.url
+          let tunnel = try result.get()
+          self.iosForward = tunnel
+          if http {
+            self.forward = try Forward(direct, tunnel.url)
+          } else {
+            self.vmURL = tunnel.url
+          }
           self.refresh()
         } catch {
           self.loading = false
@@ -926,18 +940,22 @@ final class Inspector: ObservableObject {
   func manualURL() {
     let a = NSAlert()
     a.messageText = "输入 PickView 会话地址"
-    a.informativeText =
-      device == direct || iosEndpoints[device] != nil || iosDevices[device] != nil
-      ? "iOS 可从设备列表选择调试会话，真机会自动转发。也可粘贴 PickView HTTP 或已转发至本机的 ws:// 地址，VM 中转会自动开启。"
-      : "将使用 \(device) 的 ADB 转发。"
+    if let phone = iosDevices[device] {
+      a.informativeText = "请在 \(phone.name) 前台打开已启用 FlutterLookin.start 的应用，粘贴日志中的 PickView • http://127.0.0.1 完整地址。Release 无需 VM 会话。客户端会自动运行 iproxy。已手动转发请选择“本机直连”。"
+    } else {
+      a.informativeText = device == direct || iosEndpoints[device] != nil
+        ? "粘贴本机或已转发的 HTTP 或 ws:// 地址。需要自动转发 HTTP 时，请先选择 iPhone 设备。"
+        : "将使用 \(device) 的 ADB 转发。"
+    }
     let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 460, height: 26))
-    field.placeholderString = "http://127.0.0.1:47176/…/ 或 ws://127.0.0.1:…/ws"
+    field.placeholderString = "http://127.0.0.1:47175/…/ 或 ws://127.0.0.1:…/ws"
     a.accessoryView = field
     a.window.initialFirstResponder = field
     a.addButton(withTitle: "连接")
     a.addButton(withTitle: "取消")
     if a.runModal() == NSApplication.ModalResponse.alertFirstButtonReturn {
-      connect(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
+      let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !value.isEmpty { connect(value) }
     }
   }
   private static func pageUnavailable(_ message: String) -> Bool {

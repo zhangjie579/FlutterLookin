@@ -12,6 +12,16 @@ let combined = """
 precondition(ADB.candidates(combined, scoped: true).map(\.port) == [35001, 47175])
 precondition(ADB.candidates(dartLog, scoped: true).first?.port == 47175)
 
+let releaseURL = "http://127.0.0.1:51234/Ab_cd-9/"
+for input in [releaseURL, "flutter: PickView • " + releaseURL] {
+  let parsed = try ADB.parseAddress(input)
+  precondition(parsed.absoluteString == releaseURL)
+}
+for bad in ["http://127.0.0.1:0/path/", "http://127.0.0.1:47175/", releaseURL + "snapshot", "http://example.com:47175/path/"] {
+  precondition((try? ADB.parseAddress(bad)) == nil)
+}
+print("PASS: iOS Release HTTP address and console log")
+
 let usb = AndroidDevice("AB123 device usb:1-2 product:foo model:Pixel_8 transport_id:3")!
 precondition(usb.serial == "AB123" && usb.label.contains("Pixel 8") && usb.label.contains("USB"))
 precondition(usb.instruction == nil)

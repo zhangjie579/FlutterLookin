@@ -6,8 +6,9 @@ import 'panel.dart';
 
 Future<HttpServer> serve(
   int port,
-  Future<Map<String, Object?>> Function(String?) snapshot,
-) async {
+  Future<Map<String, Object?>> Function(String?) snapshot, {
+  void Function(Uri)? onListening,
+}) async {
   late final HttpServer server;
   try {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
@@ -15,7 +16,8 @@ Future<HttpServer> serve(
     // EADDRINUSE is 98 on Android/Linux and 48 on iOS/Darwin. Dart reports
     // a same-process listener as -1 with a shared-flag message instead.
     final code = error.osError?.errorCode;
-    final sameProcess = code == -1 &&
+    final sameProcess =
+        code == -1 &&
         (error.osError?.message.contains('shared flag to bind()') ?? false);
     if (port == 0 || (!{48, 98}.contains(code) && !sameProcess)) rethrow;
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -23,7 +25,8 @@ Future<HttpServer> serve(
   final random = Random.secure();
   final path =
       '/${base64Url.encode(List.generate(24, (_) => random.nextInt(256)))}/';
-  debugPrint('PickView • http://127.0.0.1:${server.port}$path');
+  final address = Uri.http('127.0.0.1:${server.port}', path);
+  debugPrint('PickView • $address');
   var busy = false;
   server.listen((request) async {
     final response = request.response;
@@ -63,5 +66,6 @@ Future<HttpServer> serve(
       // Browser closed while the frame was being encoded.
     }
   });
+  onListening?.call(address);
   return server;
 }
