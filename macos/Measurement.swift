@@ -7,15 +7,59 @@ struct Gap {
   let start: CGPoint
   let end: CGPoint
   var value: CGFloat { hypot(end.x - start.x, end.y - start.y) }
-  var label: String {
+  static func format(_ value: CGFloat) -> String {
     String(format: "%.2f", value).replacingOccurrences(
       of: "\\.?0+$", with: "", options: .regularExpression)
+  }
+  var label: String {
+    Self.format(value)
+  }
+  private static func hasStraightSides(_ node: WidgetNode, _ rect: CGRect) -> Bool {
+    guard let projection = node.projection, projection.complex else { return true }
+    guard projection.contours.count == 1, let points = projection.contours.first,
+      points.count >= 4, rect.width > 0, rect.height > 0
+    else { return false }
+    let tolerance: CGFloat = 0.01
+    var twiceArea: CGFloat = 0
+    for i in points.indices {
+      let p = points[i], q = points[(i + 1) % points.count]
+      let onVerticalEdge =
+        abs(p.x - rect.minX) < tolerance || abs(p.x - rect.maxX) < tolerance
+      let onHorizontalEdge =
+        abs(p.y - rect.minY) < tolerance || abs(p.y - rect.maxY) < tolerance
+      if !(onVerticalEdge || onHorizontalEdge) ||
+        !(abs(p.x - q.x) < tolerance || abs(p.y - q.y) < tolerance) {
+        // A rounded clip still has four long, straight sides. At their centers
+        // the bounding-box insets represent the visible spacing.
+        func side(_ vertical: Bool, _ coordinate: CGFloat, _ midpoint: CGFloat,
+                  _ minimumLength: CGFloat) -> Bool {
+          points.indices.contains { index in
+            let a = points[index], b = points[(index + 1) % points.count]
+            let fixedA = vertical ? a.x : a.y
+            let fixedB = vertical ? b.x : b.y
+            let variableA = vertical ? a.y : a.x
+            let variableB = vertical ? b.y : b.x
+            return abs(fixedA - coordinate) < tolerance &&
+              abs(fixedB - coordinate) < tolerance &&
+              abs(variableA - variableB) >= minimumLength &&
+              min(variableA, variableB) <= midpoint && midpoint <= max(variableA, variableB)
+          }
+        }
+        return side(true, rect.minX, rect.midY, rect.height * 0.1) &&
+          side(true, rect.maxX, rect.midY, rect.height * 0.1) &&
+          side(false, rect.minY, rect.midX, rect.width * 0.1) &&
+          side(false, rect.maxY, rect.midX, rect.width * 0.1)
+      }
+      twiceArea += p.x * q.y - q.x * p.y
+    }
+    return abs(abs(twiceArea) / 2 - rect.width * rect.height) <
+      max(0.01, rect.width * rect.height * 0.0001)
   }
   // For non-rectangular surfaces measure between the actual two outlines.
   // Containment yields the narrowest inset, crossing edges have zero distance.
   static func between(_ first: WidgetNode, _ second: WidgetNode) -> [Gap] {
     guard let a = first.rect, let b = second.rect else { return [] }
-    guard first.projection?.complex == true || second.projection?.complex == true else {
+    guard !hasStraightSides(first, a) || !hasStraightSides(second, b) else {
       return between(a, b)
     }
     func edges(_ node: WidgetNode, _ rect: CGRect) -> [(CGPoint, CGPoint)] {

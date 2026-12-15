@@ -371,8 +371,16 @@ private struct Details: View {
             }
             if let a = model.anchor, frame.nodes.indices.contains(a) {
               Text(frame.nodes[a].name).foregroundStyle(.orange)
+              if let rect = frame.nodes[a].rect {
+                Text("尺寸  \(Gap.format(rect.width)) × \(Gap.format(rect.height))")
+                  .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+              }
               if let b = model.target, frame.nodes.indices.contains(b) {
                 Text(frame.nodes[b].name).foregroundStyle(.teal)
+                if let rect = frame.nodes[b].rect {
+                  Text("尺寸  \(Gap.format(rect.width)) × \(Gap.format(rect.height))")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
                 if !model.gaps.isEmpty {
                   MeasureDiagram(frame: frame, first: a, second: b, hidden: model.hidden).frame(
                     height: 230

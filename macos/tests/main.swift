@@ -811,6 +811,31 @@ let overlapB = CGRect(x: 0, y: 0, width: 10, height: 10)
 let ab = Gap.between(overlapA, overlapB), ba = Gap.between(overlapB, overlapA)
 precondition(ab.map(\.value) == [5, 10, 0] && ba.map(\.name) == ab.map(\.name))
 precondition(zip(ab, ba).allSatisfy { $0.start == $1.end && $0.end == $1.start })
+let identityMatrix: [Double] = [
+  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+]
+func clippedRectangle(_ id: Int, _ x: Double, _ y: Double, _ w: Double, _ h: Double) -> WidgetNode {
+  try! WidgetNode(id, [
+    "name": "ClippedBox", "parent": -1, "rect": [x, y, w, h],
+    "matrix4": identityMatrix, "localBounds": [0.0, 0.0, w, h],
+    "contours": [[[x, y], [x + w / 2, y], [x + w, y], [x + w, y + h],
+                  [x, y + h], [x, y]]],
+  ])
+}
+let outerBox = clippedRectangle(0, 0, 0, 300, 300)
+let innerBox = clippedRectangle(1, 60, 54, 100, 100)
+precondition(outerBox.projection?.complex == true && innerBox.projection?.complex == true)
+let insets = Gap.between(innerBox, outerBox)
+precondition(insets.map(\.name) == ["左", "右", "上", "下"])
+precondition(insets.map(\.value) == [60, 140, 54, 146])
+precondition(Gap.format(innerBox.rect!.width) == "100")
+let roundedOuter = try! WidgetNode(0, [
+  "name": "RoundedDialog", "parent": -1, "rect": [0.0, 0.0, 300.0, 300.0],
+  "matrix4": identityMatrix, "localBounds": [0.0, 0.0, 300.0, 300.0],
+  "contours": [[[12.0, 0.0], [288.0, 0.0], [300.0, 12.0], [300.0, 288.0],
+                [288.0, 300.0], [12.0, 300.0], [0.0, 288.0], [0.0, 12.0]]],
+])
+precondition(Gap.between(innerBox, roundedOuter).map(\.value) == [60, 140, 54, 146])
 
 let project = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let dart = project.appendingPathComponent("lib/src/snapshot.dart")
