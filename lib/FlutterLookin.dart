@@ -154,7 +154,7 @@ abstract final class FlutterLookin {
             'path': address!.path,
           });
         } catch (error) {
-          debugPrint('FlutterLookin Bonjour 未启动，仍可手动连接：$error');
+          debugPrint('FlutterLookin 本地网络未启动，仍可手动连接：$error');
         }
       }
       debugPrint(
