@@ -7,7 +7,7 @@
 ## 先做这两步
 
 1. 打开 [FlutterLookin.app](dist/FlutterLookin.app)，或解压 [FlutterLookin.zip](dist/FlutterLookin.zip)。支持 macOS 13 及以上、Apple Silicon 和 Intel；应用使用临时签名，未进行 Apple 公证。
-2. 在应用的 `pubspec.yaml` 中添加依赖，然后运行 `flutter pub get`。混合工程请添加到 **Flutter 模块**，路径按实际目录调整。
+2. 在应用的 `pubspec.yaml` 中添加依赖，然后运行 `flutter pub get`。混合工程请添加到 **Flutter 模块**，路径按实际目录调整。要求 Dart 3.8+、Flutter 3.35+。
 
 ```yaml
 dependencies:
@@ -90,6 +90,8 @@ Dart 代码接好后，按下面的模式与平台补充权限并连接：
 
 ### Android 额外配置
 
+**原生接入：**Android 只声明 Dart 插件，不需要额外的 Gradle 依赖或手动注册 Kotlin / Java 插件。
+
 **网络权限：**在主 Manifest 中声明 `android.permission.INTERNET`，或分别在 `android/app/src/profile/AndroidManifest.xml` 与 `android/app/src/release/AndroidManifest.xml` 中声明。XML 写法与 Debug 相同，权限节点放在 `<manifest>` 内。
 
 **连接：**Profile 和 Release 都保持 ADB 已授权，打开 Flutter 页面，在 Mac App 选择设备即可自动读取 Dart HTTP 地址并转发。自动识别失败时，用“输入链接”粘贴日志中的完整会话地址。
@@ -108,7 +110,45 @@ Dart 代码接好后，按下面的模式与平台补充权限并连接：
 
 看不到日志时，在内部调试菜单通过 `await FlutterLookin.start(...)` 后的 `FlutterLookin.sessionUri` 显示或复制地址。
 
-**自动连接（可选）：**Release 自动发现使用 `_flutterlookin._tcp`。在实际宿主 target 的 Info.plist 顶层 `<dict>` 中添加以下配置；已有 `NSBonjourServices` 时合并数组，保留 Debug / Profile 使用的 `_dartVmService._tcp`：
+**自动连接（可选）：**Release 自动发现需要完成以下三项原生配置。仅添加 Dart 依赖不会安装 Bonjour 插件。
+
+**1. 安装原生 pod。**在 `ios/Podfile` 的应用 target 中、原有 `flutter_install_all_ios_pods` 后加入：
+
+```ruby
+pod 'FlutterLookin', :path => '../../FlutterLookin', :configurations => ['Release']
+```
+
+`:path` 相对于 Podfile，必须指向包含根目录 `FlutterLookin.podspec` 的仓库，按实际目录调整。该 pod 要求 iOS 13+。随后在 `ios` 目录运行 `pod install`（Bundler 工程使用 `bundle exec pod install`）。
+
+**2. 注册原生 Flutter 插件。**在应用 target 的 Release Build Settings 中，将 `FLUTTERLOOKIN_BONJOUR` 加到 `SWIFT_ACTIVE_COMPILATION_CONDITIONS`，保留 `$(inherited)`。普通 Flutter 应用的 AppDelegate 注册方式如下；已有工程只合入条件导入和注册代码，保留现有初始化流程：
+
+```swift
+import Flutter
+import UIKit
+#if FLUTTERLOOKIN_BONJOUR
+import FlutterLookin
+#endif
+
+@main
+@objc class AppDelegate: FlutterAppDelegate {
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    GeneratedPluginRegistrant.register(with: self) // 保留原有调用，不要重复注册。
+#if FLUTTERLOOKIN_BONJOUR
+    if let registrar = self.registrar(forPlugin: "FlutterLookinPlugin") {
+      FlutterLookinPlugin.register(with: registrar)
+    }
+#endif
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+}
+```
+
+原生宿主、FlutterBoost 或自建 FlutterEngine 必须把插件注册到**启动 Dart HTTP 服务的同一个 Engine**，不能只注册到 AppDelegate 的其他 Engine。对应代码见 [原生 iOS 宿主接入](docs/ios-release-bonjour.md#原生-ios-应用嵌入-flutter-模块add-to-app)。自定义内测构建配置也要加入 Podfile 的 `:configurations`，并配置相同的 Swift 编译条件。
+
+**3. 配置 Bonjour 权限。**在实际宿主 target 的 Info.plist 顶层 `<dict>` 中添加以下配置；已有 `NSBonjourServices` 时合并数组，保留 Debug / Profile 使用的 `_dartVmService._tcp`：
 
 ```xml
 <key>NSLocalNetworkUsageDescription</key>
@@ -120,7 +160,7 @@ Dart 代码接好后，按下面的模式与平台补充权限并连接：
 </array>
 ```
 
-还需按 [iOS Release Bonjour 配置](docs/ios-release-bonjour.md) 安装原生 pod、将 Bonjour 插件注册到启动 Dart 服务的 Engine，并完整重建 Release 包。**仅添加 Info.plist 不会启动广播。**手机与 Mac 需允许本地网络访问，并处于可进行 Bonjour 发现的网络中（通常同一 Wi-Fi）；设备仍需配对并信任 Mac。手动 HTTP 连接无需这套 Bonjour 配置，快照始终由 Dart 采集。
+完成后完整重建并安装 Release 包，热重载不能安装原生插件。手机与 Mac 需允许本地网络访问，并处于可进行 Bonjour 发现的网络中（通常同一 Wi-Fi）；设备仍需配对并信任 Mac，Mac 仍需 Xcode 和 `iproxy`。在 Mac App 刷新并选择发现的 HTTP 会话即可连接。**缺少 pod、Engine 注册或 Info.plist 配置，都会影响自动发现。**手动 HTTP 连接无需这套 Bonjour 配置。更多宿主、Git 安装和排查方式见 [Bonjour 详细说明](docs/ios-release-bonjour.md)。
 
 ## 模式差异
 
@@ -135,6 +175,8 @@ Dart 代码接好后，按下面的模式与平台补充权限并连接：
 ## 连接问题与混合工程
 
 - **找不到 Android 设备：**检查 USB 调试授权与 `adb devices`。Mac 客户端会查找常见 SDK 路径以及 `ANDROID_HOME`、`ANDROID_SDK_ROOT`。
+- **首次接入或从旧版迁移：**运行 `flutter pub get` 后停止并重新运行应用；旧版 Android 原生协调器已移除，需重新构建并安装宿主，清理之前手动加入的 FlutterLookin Gradle 依赖与原生注册。iOS 新增 pod 或修改原生注册后，也必须完整重建。
+- **截图失败：**Profile / Release 的 `RepaintBoundary` 必须覆盖整个 Flutter 视图，且 `screenshotKey` 要指向这个边界；仅包住某个局部组件无效。等待页面首帧绘制完成，保持页面前台可见后再采集。
 - **有设备但没有会话：**确认应用已启动对应的 Dart 入口，页面在前台，调试器未暂停。Android 必须调用 `start()`；iOS Debug / Profile 需要注册快照扩展。
 - **地址或端口变化：**HTTP 默认端口为 `47175`，占用时自动换端口。始终使用日志中的完整地址，包含随机路径和末尾 `/`；应用重启或热重启后重新连接。该地址是数据服务入口，没有网页预览。
 - **已手动转发端口：**选择“本机直连 · iOS / 已转发”，输入将端口替换为本机端口后的地址。iOS VM 连接也可输入完整本机 `ws://…/ws` 地址。

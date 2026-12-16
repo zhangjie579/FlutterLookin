@@ -107,7 +107,7 @@ Git 依赖使用仓库根目录的 podspec。自定义内测配置可替换或�
 
 新增的 `_flutterlookin._tcp` HTTP 广播仅在 `kReleaseMode` 下启用。Debug 和 Profile 继续使用原有的 `_dartVmService._tcp` VM Service 发现和连接，不发布新的 HTTP 广播。原有手动 HTTP 入口仍可使用。
 
-Release 应用必须调用 `FlutterLookin.start(enabled: true, screenshotKey: screenshotKey)` 启动 HTTP 服务，并使用上述全屏 `RepaintBoundary`。只配置 Info.plist 或只调用 `registerWith` 不会启动 HTTP 广播。
+Release 应用必须调用 `FlutterLookin.start(enabled: true, screenshotKey: screenshotKey)` 启动 HTTP 服务，并使用 [README 通用 Dart 代码](../README.md#dart-接入两端所有模式共用) 中的全屏 `RepaintBoundary`。只配置 Info.plist 或只调用 `registerWith` 不会启动 HTTP 广播。
 
 在宿主 `ios/Runner/Info.plist` 的顶层 `<dict>` 添加以下配置。已有 `NSBonjourServices` 时合并数组，保留原来的服务类型。
 
