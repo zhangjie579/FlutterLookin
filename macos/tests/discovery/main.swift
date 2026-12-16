@@ -6,11 +6,15 @@ let dartLog = "I/flutter : FlutterLookin • http://127.0.0.1:47175/session/"
 let combined = """
   I/FlutterLookin: http://127.0.0.1:47176/old/
   I/FlutterLookin: http://127.0.0.1:35001/current/
+  I/flutter : FlutterLookin • http://127.0.0.1:35002/earlier/
   \(dartLog)
   I/flutter : http://127.0.0.1:9100/other/
   """
-precondition(ADB.candidates(combined, scoped: true).map(\.port) == [35001, 47175])
+precondition(ADB.candidates(combined, scoped: true).map(\.port) == [47175])
 precondition(ADB.candidates(dartLog, scoped: true).first?.port == 47175)
+let dynamicPort = "I/flutter : FlutterLookin • http://127.0.0.1:35002/session/"
+precondition(ADB.candidates(dynamicPort, scoped: true).first?.port == 35002)
+precondition(ADB.candidates(dynamicPort, scoped: false).isEmpty)
 
 let releaseURL = "http://127.0.0.1:51234/Ab_cd-9/"
 for input in [releaseURL, "flutter: FlutterLookin • " + releaseURL] {

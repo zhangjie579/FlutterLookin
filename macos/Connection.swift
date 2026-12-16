@@ -95,30 +95,26 @@ enum ADB {
     }
     let logs = try run(
       ["-s", device, "logcat", "-d", "-v", "tag"] + filter
-        + ["-s", "FlutterLookin:I", "flutter:I"])
+        + ["-s", "flutter:I"])
     let urls = candidates(logs, scoped: !filter.isEmpty)
     guard !urls.isEmpty else { throw Failure("请在前台运行已接入 FlutterLookin 的 Debug 应用，或输入完整的会话地址") }
     return urls
   }
 
   static func candidates(_ logs: String, scoped: Bool) -> [URL] {
-    var native: URL?
-    var dart: URL?
     for line in logs.split(separator: "\n").reversed() {
       guard let colon = line.firstIndex(of: ":") else { continue }
       let tag = line[..<colon].trimmingCharacters(in: .whitespaces)
-      guard tag == "I/flutter" || tag == "I/FlutterLookin" else { continue }
+      guard tag == "I/flutter" else { continue }
       let message = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-      let isDart = tag == "I/flutter"
-      let prefix = isDart ? "FlutterLookin • " : ""
+      let prefix = "FlutterLookin • "
       guard message.hasPrefix(prefix + "http://127.0.0.1:"),
         let url = try? parseAddress(String(message.dropFirst(prefix.count))),
-        scoped || url.port == (isDart ? 47175 : 47176)
+        scoped || url.port == 47175
       else { continue }
-      if isDart { dart = dart ?? url } else { native = native ?? url }
-      if native != nil && dart != nil { break }
+      return [url]
     }
-    return [native, dart].compactMap { $0 }
+    return []
   }
 
   static func parseAddress(_ input: String) throws -> URL {

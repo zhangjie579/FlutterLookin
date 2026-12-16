@@ -379,7 +379,6 @@ final class Inspector: ObservableObject {
   private let iosDiscovery = IOSDiscovery()
   private var iosEndpoints = [String: IOSSession]()
   private var iosDevices = [String: IOSDevice]()
-  private var dartFallback: URL?
   private var iosForward: IOSForward?
   private var androidDevices = [AndroidDevice]()
   func deviceLabel(_ id: String) -> String {
@@ -759,7 +758,6 @@ final class Inspector: ObservableObject {
     request = nil
     vmRequest?.cancel()
     vmURL = nil
-    dartFallback = nil
     iosForward = nil
     forward = nil
     selected = nil
@@ -920,14 +918,14 @@ final class Inspector: ObservableObject {
     let id = local ? direct : device
     let ticket = generation
     queue.async {
-      let result = Result { () throws -> (Forward, URL?) in
+      let result = Result { () throws -> Forward in
         let urls = try ADB.addresses(id, manual: manual)
-        return (try Forward(id, urls[0]), urls.dropFirst().first)
+        return try Forward(id, urls[0])
       }
       DispatchQueue.main.async {
         guard ticket == self.generation else { return }
         do {
-          (self.forward, self.dartFallback) = try result.get()
+          self.forward = try result.get()
           self.refresh()
         } catch {
           self.loading = false
@@ -1062,12 +1060,7 @@ final class Inspector: ObservableObject {
         guard ticket == self.generation else { return }
         do {
           self.install(try result.get())
-          self.dartFallback = nil
         } catch {
-          if let fallback = self.dartFallback, !Self.pageUnavailable(error.localizedDescription) {
-            self.connect(fallback.absoluteString)
-            return
-          }
           self.captureFailed(error.localizedDescription)
         }
       }
