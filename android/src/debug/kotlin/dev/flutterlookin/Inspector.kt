@@ -161,7 +161,7 @@ internal object Inspector {
     }
 
     // Layout Explorer lacks global bounds. Read them in one fixed, local VM
-    // expression. The browser never supplies code, object IDs or VM methods.
+    // expression. The client never supplies code, object IDs or VM methods.
     private fun readLayout(vm: VmSession, library: String, group: String): JSONObject {
         val expression = """
           (() {

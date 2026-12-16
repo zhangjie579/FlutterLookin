@@ -339,15 +339,13 @@ flutter run --debug
 
 打开 FlutterLookin。只有一台设备时自动连接，多台设备时选择目标后点击“连接”。客户端从对应的日志标签读取回环会话地址，分配临时 ADB 转发，退出时移除。默认端口被其他应用占用时，Android 原生与 Dart 服务都会自动分配临时端口；Mac 客户端的 ADB 转发也使用系统分配的本机端口。客户端优先按前台应用进程读取日志。日志已过期或无法自动识别端口时，点击“输入链接”，粘贴包含随机路径和末尾斜杠的完整地址。热重启后 Dart 地址可能变化，需要重新连接。
 
-如需使用保留的旧浏览器面板（不含原生 3D 交互），先从 `adb logcat -s FlutterLookin:I` 读取原生服务的实际端口，再执行 `adb forward tcp:本机端口 tcp:设备端口` 并打开日志中的会话地址；若两端端口不同，需将地址中的端口改为本机端口。Dart 服务地址在 `flutter:I` 日志中。使用完执行 `adb forward --remove tcp:本机端口`，多设备时加 `-s 设备编号`。默认原生端口为 47176、Dart 端口为 47175，占用时会自动更换。
-
 ## 接入现有 Flutter 工程或混合模块
 
 先按上方“快速接入”添加 `FlutterLookin` 依赖，按需启用 Dart HTTP 入口。以下为 Android 宿主配置和采集机制。
 
 使用 Android Embedding v2，示例环境为 Flutter 3.38.6、compileSdk 36、minSdk 24、JDK 17 及以上。Android 工程应启用 Kotlin 和 Android Library 插件，可参考 example/android/settings.gradle.kts。对自行关闭插件自动注册的 Engine，要确保宿主调用标准 GeneratedPluginRegistrant。已由 Flutter 加载插件的项目无需重复添加 Gradle 依赖。
 
-**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView，再读取对应 FlutterEngine 和 Isolate，使用 WebSocket 调用 VM Service 的 ext.flutterlookin.layout。Flutter 自动注册扩展，通过 WidgetInspectorService、Element 和 RenderObject 采集布局。若调试器独占 VM 连接则使用同一引擎的 MethodChannel。截图来自 FlutterRenderer 与合成层。Release 不包含 Android 原生服务、Provider 或原生面板资源。显式开启的 Dart HTTP 服务自带网页面板。
+**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView，再读取对应 FlutterEngine 和 Isolate，使用 WebSocket 调用 VM Service 的 ext.flutterlookin.layout。Flutter 自动注册扩展，通过 WidgetInspectorService、Element 和 RenderObject 采集布局。若调试器独占 VM 连接则使用同一引擎的 MethodChannel。截图来自 FlutterRenderer 与合成层。Release 不包含 Android 原生服务或 Provider。Dart HTTP 服务仅提供数据接口，供 Mac 客户端连接。
 
 **Dart HTTP 入口**的初始化代码见上方“快速接入 → 2B”。
 

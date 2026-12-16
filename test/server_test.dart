@@ -29,45 +29,44 @@ void main() {
 
     final client = HttpClient();
     addTearDown(() => client.close(force: true));
-    final request = await client.getUrl(Uri.parse(message!.split(' ').last));
+    final request = await client.getUrl(
+      Uri.parse(message!.split(' ').last).resolve('snapshot'),
+    );
     final response = await request.close();
     expect(response.statusCode, 200);
   });
 
-  test(
-    'loopback serves only the session page and read-only snapshot',
-    () async {
-      final log = debugPrint;
-      String? message;
-      debugPrint = (s, {wrapWidth}) => message = s;
-      final server = await serve(0, (_) async => {'width': 320});
-      debugPrint = log;
-      final client = HttpClient();
-      addTearDown(() async {
-        client.close(force: true);
-        await server.close(force: true);
-      });
-      final url = Uri.parse(message!.split(' ').last);
-      Future<String> request(
-        String path,
-        int status, {
-        String method = 'GET',
-      }) async {
-        final req = await client.openUrl(method, url.resolve(path));
-        final response = await req.close();
-        expect(response.statusCode, status);
-        return utf8.decoder.bind(response).join();
-      }
+  test('loopback serves only session data endpoints', () async {
+    final log = debugPrint;
+    String? message;
+    debugPrint = (s, {wrapWidth}) => message = s;
+    final server = await serve(0, (_) async => {'width': 320});
+    debugPrint = log;
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await server.close(force: true);
+    });
+    final url = Uri.parse(message!.split(' ').last);
+    Future<String> request(
+      String path,
+      int status, {
+      String method = 'GET',
+    }) async {
+      final req = await client.openUrl(method, url.resolve(path));
+      final response = await req.close();
+      expect(response.statusCode, status);
+      return utf8.decoder.bind(response).join();
+    }
 
-      expect(await request('', 200), contains('FlutterLookin'));
-      final info = jsonDecode(await request('info', 200));
-      expect(info['service'], 'FlutterLookin');
-      expect(info['platform'], Platform.operatingSystem);
-      expect(info['pid'], pid);
-      await request('/info', 404);
-      expect(await request('snapshot', 200), '{"width":320}');
-      await request('/snapshot', 404);
-      await request('snapshot', 403, method: 'POST');
-    },
-  );
+    await request('', 404);
+    final info = jsonDecode(await request('info', 200));
+    expect(info['service'], 'FlutterLookin');
+    expect(info['platform'], Platform.operatingSystem);
+    expect(info['pid'], pid);
+    await request('/info', 404);
+    expect(await request('snapshot', 200), '{"width":320}');
+    await request('/snapshot', 404);
+    await request('snapshot', 403, method: 'POST');
+  });
 }

@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
-import 'panel.dart';
 
 Future<HttpServer> serve(
   int port,
@@ -33,14 +32,10 @@ Future<HttpServer> serve(
     response.headers
       ..set('Cache-Control', 'no-store')
       ..set('Referrer-Policy', 'no-referrer')
-      ..set('X-Frame-Options', 'DENY')
       ..set('X-Content-Type-Options', 'nosniff');
     try {
       if (request.method != 'GET' || request.headers.host != '127.0.0.1') {
         response.statusCode = 403;
-      } else if (request.uri.path == path) {
-        response.headers.contentType = ContentType.html;
-        response.write(panel);
       } else if (request.uri.path == '${path}info') {
         response.headers.contentType = ContentType.json;
         response.write(
@@ -72,7 +67,7 @@ Future<HttpServer> serve(
       }
       await response.close();
     } on IOException {
-      // Browser closed while the frame was being encoded.
+      // Client disconnected while the frame was being encoded.
     }
   });
   onListening?.call(address);

@@ -32,9 +32,9 @@ class FlutterLookinProvider : ContentProvider() {
         Thread({
             runCatching {
                 val server = try {
-                    InspectorServer(app, views, 47176).also { it.startServer() }
+                    InspectorServer(views, 47176).also { it.startServer() }
                 } catch (_: java.net.BindException) {
-                    InspectorServer(app, views, 0).also { it.startServer() }
+                    InspectorServer(views, 0).also { it.startServer() }
                 }
                 FlutterLookinPlugin.collect = server::collect
             }.onFailure { Log.w("FlutterLookin", "启动失败，请检查 47176 端口", it) }
@@ -109,11 +109,10 @@ internal class VisibleEngines : Application.ActivityLifecycleCallbacks {
     }
 }
 
-internal class InspectorServer(app: Application, private val views: VisibleEngines, port: Int) :
+internal class InspectorServer(private val views: VisibleEngines, port: Int) :
     NanoHTTPD("127.0.0.1", port) {
     private val path = "/${UUID.randomUUID()}/"
     private val busy = AtomicBoolean()
-    private val html = app.assets.open("flutterlookin/index.html").bufferedReader().use { it.readText() }
 
     fun startServer() {
         start()
@@ -125,7 +124,6 @@ internal class InspectorServer(app: Application, private val views: VisibleEngin
         val response = when {
             session.method != Method.GET || session.headers["host"]?.substringBefore(':') != "127.0.0.1" ->
                 newFixedLengthResponse(Response.Status.FORBIDDEN, MIME_PLAINTEXT, "Forbidden")
-            session.uri == path -> newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
             session.uri == path + "snapshot" -> snapshot(session.parameters["engine"]?.firstOrNull())
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
         }
