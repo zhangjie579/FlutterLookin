@@ -24,7 +24,6 @@ kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarg
 
 dependencies {
     compileOnly(files("$flutterSdk/bin/cache/artifacts/engine/android-arm64/flutter.jar"))
-    debugImplementation("org.java-websocket:Java-WebSocket:1.5.7")
     debugImplementation("org.nanohttpd:nanohttpd:2.3.1")
 }
 

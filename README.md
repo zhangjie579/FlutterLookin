@@ -177,7 +177,7 @@ Android Debug 的 Dart HTTP 服务默认仍通过原生协调器采集。使用 
 
 1. Flutter 应用内的 Dart 插件在每个 Engine 的根 Isolate 注册 `ext.flutterlookin.snapshot` 和 `ext.flutterlookin.layout`。采集发生在已绘制的一帧之后，从当前 `Element` 树遍历在场节点，读取 Widget 诊断属性、关联的 `RenderObject`、布局尺寸、全局变换与裁剪轮廓。它通过 Flutter 的 Inspector 序列化接口读取有条件提供的源码创建位置，不修改应用 Widget 树。
 2. 截图来自 Flutter 的合成层；独立图层图集通过重绘支持的装饰、文字和图片生成。Mac 客户端拿到 JSON、截图和图集后，在本机完成选中、隐藏、3D 展开和测量，不向应用发送点击或修改指令。图集会再次调用部分 `CustomPainter.paint`，因此 `paint` 应保持无副作用。
-3. Android Debug 包额外包含非导出的 `ContentProvider`、回环 HTTP 服务和原生协调器。协调器定位前台可见的 `FlutterView` / Engine，读取 VM Service 上的布局扩展，连接受占用时改走同一 Engine 的 `MethodChannel`，并合成原生遮挡信息与截图。未装 Dart 插件时可回退到 Flutter 标准 Inspector，但布局能力有限。
+3. Android Debug 包额外包含非导出的 `ContentProvider`、回环 HTTP 服务和原生协调器。协调器定位前台可见的 `FlutterView` / Engine，通过该 Engine 的 `MethodChannel` 向 Dart 插件读取布局，并合成原生遮挡信息与截图。每个需要检查的 Engine 都必须注册 Dart 插件。
 4. iOS 走纯 Dart 快照。Mac 通过 Debug VM Service 扩展连接，或连接可选的 Dart HTTP 入口。真机使用 `iproxy` 转发；Android 使用 ADB 转发。HTTP 服务只绑定设备的 `127.0.0.1`，使用随机会话路径；地址及导出的 JSON 均可能包含界面文字、属性值和源码路径。
 
 采集是按需快照，不持续同步。动画期间布局与截图可能相差一帧。原生 View 不进入 Flutter 组件树；Android 的原生遮挡和 PlatformView 画面也可能不完整。
@@ -250,10 +250,10 @@ Release 模式下，库会广播实际 HTTP 端口和随机会话路径。Mac �
 
 #### 使用注意事项
 
-- 本项目没有通过反射调用 Flutter 的下划线私有成员，也没有使用 Android 隐藏 API。它使用了 **公开但仅供调试或可能变化的接口**，包括 `debugVisitOnstageChildren`、`debugLayer`、`WidgetInspectorService`、VM Service Inspector 扩展，以及 Android Embedding 的 `FlutterJNI.getVMServiceUri()` / `isolateServiceId`。升级 Flutter 时要重新验证兼容性。
+- 本项目没有通过反射调用 Flutter 的下划线私有成员，也没有使用 Android 隐藏 API。它使用了 **公开但仅供调试或可能变化的接口**，包括 `debugVisitOnstageChildren`、`debugLayer`、`WidgetInspectorService`，以及 Android Embedding 的 `isolateServiceId`。升级 Flutter 时要重新验证兼容性。
 - 检查端口虽然只监听回环地址，并要求随机路径，ADB / `iproxy` 转发后本机其他进程仍可能访问；日志、快照和导出的 JSON 会暴露当前页面文字、诊断属性与源码路径。仅在可信设备和开发环境使用，不要分享会话地址或快照。
 - 快照会遍历当前组件树、读取自定义诊断属性、截图并重绘部分图层，可能耗时、占用内存或触发有副作用的 `CustomPainter`。复杂页面应按需刷新，避免在敏感页面采集。
-- Android 仅 Gradle 回退路径会对本机 VM Service 执行一段插件内固定的布局表达式；表达式不是由客户端传入。Mac 端会启动本机 `adb`、`xcrun` 和 `iproxy` 进程进行发现与端口转发。
+- Mac 端会启动本机 `adb`、`xcrun` 和 `iproxy` 进程进行发现与端口转发。
 
 ## 变换和可见区域
 
@@ -345,28 +345,13 @@ flutter run --debug
 
 使用 Android Embedding v2，示例环境为 Flutter 3.38.6、compileSdk 36、minSdk 24、JDK 17 及以上。Android 工程应启用 Kotlin 和 Android Library 插件，可参考 example/android/settings.gradle.kts。对自行关闭插件自动注册的 Engine，要确保宿主调用标准 GeneratedPluginRegistrant。已由 Flutter 加载插件的项目无需重复添加 Gradle 依赖。
 
-**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView，再读取对应 FlutterEngine 和 Isolate，使用 WebSocket 调用 VM Service 的 ext.flutterlookin.layout。Flutter 自动注册扩展，通过 WidgetInspectorService、Element 和 RenderObject 采集布局。若调试器独占 VM 连接则使用同一引擎的 MethodChannel。截图来自 FlutterRenderer 与合成层。Release 不包含 Android 原生服务或 Provider。Dart HTTP 服务仅提供数据接口，供 Mac 客户端连接。
+**原生入口**随 Debug Manifest 中的非导出 ContentProvider 启动。Kotlin 在采集时从获得焦点的 Activity 查找可见 FlutterView 和 FlutterEngine，通过同一 Engine 的 MethodChannel 请求 Dart 插件采集布局。Dart 插件通过 WidgetInspectorService、Element 和 RenderObject 读取数据。截图来自 FlutterRenderer 与合成层。Release 不包含 Android 原生服务或 Provider。Dart HTTP 服务仅提供数据接口，供 Mac 客户端连接。
 
 **Dart HTTP 入口**的初始化代码见上方“快速接入 → 2B”。
 
 同一进程只需在一个长期存活的 Engine 启动 Dart HTTP 服务，即可通过原生协调器切换当前可见引擎。这个 Engine 销毁后其 HTTP 服务也会关闭。原生 47176 入口独立于该 Engine。可用 `FlutterLookin.start(port: 47177)` 自定义 Dart 端口，`await FlutterLookin.stop()` 仅关闭当前 Dart 服务。
 
 要保留完全由 Dart 采集的旧行为，可使用 `FlutterLookin.start(dartOnly: true)`。此模式只采集当前 Isolate 的第一个 RenderView，不提供跨引擎切换、原生遮挡检测和原生合成能力。未注册原生插件时 Dart 入口也会回退到这一模式。
-
-**仅用 Gradle 的备选方式**适用于不修改 Flutter 依赖的已有 Android 宿主。将本仓库 android 目录作为独立子工程，保留相邻的 lib 目录用于生成面板。需在 local.properties 设置 flutter.sdk 或 gradle.properties 设置 flutterlookin.flutterSdk。此方案依赖 VM 允许直接连接，能力受限，优先使用上面的插件方式。
-
-```kotlin
-// settings.gradle.kts
-include(":flutterlookin-server")
-project(":flutterlookin-server").projectDir = file("../FlutterLookin/android")
-
-// app/build.gradle.kts
-dependencies {
-    debugImplementation(project(":flutterlookin-server"))
-}
-```
-
-只用 Gradle 时读取标准 Inspector 的 getRootWidgetTree，并尝试固定的 VM 布局表达式。没有表达式编译服务时只能看树和截图，可能包含保留路由。调试器独占 VM 时需添加 Flutter 插件。已在独立 Debug APK 验证只接 Gradle 的回退路径，可以读取 279 个节点和截图，无法精确点选。
 
 ## 混合场景
 
@@ -403,5 +388,3 @@ python3 tool/hybrid_check.py
 ```
 
 脚本从当前应用日志读取原生服务的实际端口，自动分配并清理本机 ADB 转发端口。
-
-执行 `bash tool/gradle_only_check.sh` 可在 build 目录单独构建一个仅依赖 Gradle 的验证宿主，需要先为 example 生成 android/local.properties。

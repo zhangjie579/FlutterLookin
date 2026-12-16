@@ -16,7 +16,6 @@ import android.view.ViewGroup
 import fi.iki.elonen.NanoHTTPD
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.engine.FlutterJNI
 import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -57,7 +56,7 @@ internal fun <T> onMain(block: () -> T): T {
     return task.get(4, TimeUnit.SECONDS)
 }
 
-internal data class Target(val view: FlutterView, val engine: FlutterEngine, val isolate: String, val uri: String, val covers: List<Rect>)
+internal data class Target(val view: FlutterView, val engine: FlutterEngine, val isolate: String, val covers: List<Rect>)
 
 internal class VisibleEngines : Application.ActivityLifecycleCallbacks {
     private val resumed = linkedSetOf<Activity>()
@@ -102,9 +101,8 @@ internal class VisibleEngines : Application.ActivityLifecycleCallbacks {
         }
         visit(activity.window.decorView, true)
         if (engines.isEmpty()) return emptyList()
-        val uri = FlutterJNI.getVMServiceUri() ?: error("VM Service 未就绪，请使用 Flutter Debug")
         return engines.mapNotNull { (engine, view) ->
-            engine.dartExecutor.isolateServiceId?.let { Target(view, engine, it, uri, masks.getValue(view)) }
+            engine.dartExecutor.isolateServiceId?.let { Target(view, engine, it, masks.getValue(view)) }
         }
     }
 }
