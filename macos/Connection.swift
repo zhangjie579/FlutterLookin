@@ -97,7 +97,9 @@ enum ADB {
       ["-s", device, "logcat", "-d", "-v", "tag"] + filter
         + ["-s", "flutter:I"])
     let urls = candidates(logs, scoped: !filter.isEmpty)
-    guard !urls.isEmpty else { throw Failure("请在前台运行已接入 FlutterLookin 的 Debug 应用，或输入完整的会话地址") }
+    guard !urls.isEmpty else {
+      throw Failure("未找到 FlutterLookin 会话。请将 Flutter 页面切到前台，确认已调用 start(enabled: true, screenshotKey: ...)、当前构建包含 INTERNET 权限且未屏蔽会话日志；也可输入完整会话地址")
+    }
     return urls
   }
 

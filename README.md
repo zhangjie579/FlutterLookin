@@ -96,6 +96,8 @@ Dart 代码接好后，按下面的模式与平台补充权限并连接：
 
 **连接**：Profile 和 Release 都保持 ADB 已授权，打开 Flutter 页面，在 Mac App 选择设备即可自动读取 Dart HTTP 地址并转发。自动识别失败时，用“输入链接”粘贴日志中的完整会话地址。
 
+**Release 能看到设备但找不到会话**：`registerWith()` 在 Release 不会启动服务，`start()` 的 `enabled` 默认也是 `false`，因此必须像通用示例一样显式传入 `enabled: true` 和全屏截图边界的 `screenshotKey`。确认最终宿主 APK 含有 `INTERNET` 权限，并完整重建安装。自动发现依赖 `FlutterLookin • http://127.0.0.1:…/…/` 日志；若项目在 Release 重写 `debugPrint` 或通过 Zone 拦截 `print`，请保留该日志，或在内部菜单中读取 `await FlutterLookin.start(...)` 后的 `FlutterLookin.sessionUri`，再通过 Mac App 的“输入链接”连接。
+
 ### iOS 额外配置
 
 **Profile**：与 iOS Debug 使用相同的 Info.plist 配置、设备准备和 Mac 会话选择方式，通过 VM 会话连接。无需 FlutterLookin 原生 pod。
