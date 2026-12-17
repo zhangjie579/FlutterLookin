@@ -82,7 +82,9 @@ Dart 代码接好后，按下面的模式与平台补充权限并连接：
 运行 `flutter run --debug`，无需安装 FlutterLookin 原生 pod。
 
 - **模拟器**：在 Mac App 刷新，选择对应的 iOS 模拟器调试会话。
-- **iPhone 真机**：Mac 安装 Xcode 和 `brew install libusbmuxd`；手机连接并信任 Mac，允许本地网络访问。在 Mac App 刷新，选择设备的调试会话，客户端自动建立 `iproxy` 隧道。
+- **iPhone 真机**：Mac 安装 `brew install libusbmuxd`；手机连接并信任 Mac，允许本地网络访问。在 Mac App 刷新，选择设备的调试会话，客户端自动建立 `iproxy` 隧道。
+
+Mac 客户端通过 macOS 自带的 `usbmuxd` 读取真机列表，连接真机无需安装 Xcode。通过 `lockdownd` 读取设备信息，列表显示手机名称和 iOS 版本，隐藏 `ProductType` 机型标识和 UDID。暂时无法读取时使用此前缓存的信息，首次读取失败才显示“iOS 设备”。端口转发仍需上述 `iproxy`。
 
 ## Profile 和 Release 模式
 
@@ -106,7 +108,7 @@ Dart 代码接好后，按下面的模式与平台补充权限并连接：
 
 **手动连接（无需 FlutterLookin 原生 pod）**：
 
-1. Mac 安装 Xcode 和 `brew install libusbmuxd`，连接并信任 iPhone。
+1. Mac 安装 `brew install libusbmuxd`，连接并信任 iPhone。
 2. 从日志复制 `FlutterLookin • http://127.0.0.1:端口/随机路径/` 的完整地址。
 3. 在 Mac App 选择 iPhone，点击“输入链接”粘贴地址；客户端自动使用 `iproxy` 转发。
 
@@ -162,7 +164,7 @@ import FlutterLookin
 </array>
 ```
 
-完成后完整重建并安装 Release 包，热重载不能安装原生插件。手机与 Mac 需允许本地网络访问，并处于可进行 Bonjour 发现的网络中（通常同一 Wi-Fi）；设备仍需配对并信任 Mac，Mac 仍需 Xcode 和 `iproxy`。在 Mac App 刷新并选择发现的 HTTP 会话即可连接。**缺少 pod、Engine 注册或 Info.plist 配置，都会影响自动发现**。手动 HTTP 连接无需这套 Bonjour 配置。更多宿主、Git 安装和排查方式见 [Bonjour 详细说明](docs/ios-release-bonjour.md)。
+完成后完整重建并安装 Release 包，热重载不能安装原生插件。手机与 Mac 需允许本地网络访问，并处于可进行 Bonjour 发现的网络中（通常同一 Wi-Fi）；设备仍需配对并信任 Mac，Mac 仍需 `iproxy`。在 Mac App 刷新并选择发现的 HTTP 会话即可连接。**缺少 pod、Engine 注册或 Info.plist 配置，都会影响自动发现**。手动 HTTP 连接无需这套 Bonjour 配置。更多宿主、Git 安装和排查方式见 [Bonjour 详细说明](docs/ios-release-bonjour.md)。
 
 ## 模式差异
 

@@ -380,9 +380,25 @@ final class Inspector: ObservableObject {
   private var iosEndpoints = [String: IOSSession]()
   private var iosDevices = [String: IOSDevice]()
   private var iosForward: IOSForward?
+  @Published private(set) var connectedIOSAppName: String?
+  @Published private(set) var connectedAndroidAppName: String?
+  private var androidMetadataRequest: Task<Void, Never>?
   private var androidDevices = [AndroidDevice]()
   func deviceLabel(_ id: String) -> String {
-    androidDevices.first { $0.serial == id }?.label ?? id
+    if let android = androidDevices.first(where: { $0.serial == id }) {
+      return id == device ? connectedAndroidAppName.map { $0 + " · " + android.label } ?? android.label : android.label
+    }
+    if let session = iosEndpoints[id] {
+      let phone = session.device?.label ?? "模拟器 · iOS"
+      return session.appName.map { $0 + " · " + phone } ?? phone
+    }
+    let label = iosDevices[id]?.label ?? id
+    if id == device, let app = connectedIOSAppName { return app + " · " + label }
+    if let phone = iosDevices[id] {
+      let sessions = iosEndpoints.values.filter { $0.device?.udid == phone.udid }
+      if sessions.count == 1, let app = sessions.first?.appName { return app + " · " + label }
+    }
+    return label
   }
   @Published var device = ""
   @Published var engine = ""
@@ -759,6 +775,10 @@ final class Inspector: ObservableObject {
     vmRequest?.cancel()
     vmURL = nil
     iosForward = nil
+    connectedIOSAppName = nil
+    androidMetadataRequest?.cancel()
+    androidMetadataRequest = nil
+    connectedAndroidAppName = nil
     forward = nil
     selected = nil
     focus = nil
@@ -787,7 +807,7 @@ final class Inspector: ObservableObject {
         self.androidDevices = (try? android.get()) ?? []
         let list = self.androidDevices.map(\.serial)
         let ready = self.androidDevices.filter { $0.state == .device }.map(\.serial)
-        self.iosDevices = Dictionary(uniqueKeysWithValues: phones.map { ($0.label, $0) })
+        self.iosDevices = Dictionary(uniqueKeysWithValues: phones.map { ($0.id, $0) })
         self.iosEndpoints = [:]
         self.devices = list + self.iosDevices.keys.sorted() + [direct]
         if !self.device.isEmpty && !self.devices.contains(self.device) { self.devices.append(self.device) }
@@ -814,7 +834,8 @@ final class Inspector: ObservableObject {
             endpoints[target] != nil
               || endpoints.values.contains(where: { $0.device?.label == target })
           {
-            self.device = target
+            self.device = endpoints[target] != nil ? target
+              : (endpoints.values.first { $0.device?.label == target }?.device?.id ?? target)
             self.connect()
             return
           }
@@ -836,12 +857,17 @@ final class Inspector: ObservableObject {
             && !endpoints.isEmpty
           {
             if endpoints.count == 1, let session = endpoints.values.first, session.url.scheme == "http" {
-              self.device = session.device?.label ?? endpoints.keys.first!
+              self.device = session.device?.id ?? endpoints.keys.first!
               self.connectIOS(session)
             } else {
               self.status = "已发现 iOS 会话，请在设备列表选择"
             }
           }
+        }
+        self.iosDiscovery.diagnostic = { [weak self] message in
+          guard let self, self.device == direct || self.iosDevices[self.device] != nil,
+            self.snapshot == nil, !self.loading else { return }
+          self.status = message
         }
         self.iosDiscovery.start()
         guard ticket == self.generation, self.snapshot == nil, !self.loading,
@@ -852,8 +878,10 @@ final class Inspector: ObservableObject {
           return
         }
         let previous = verificationDevice ?? self.device
-        self.device = list.contains(previous) ? previous : (ready.first ?? list.first ?? direct)
-        if case .failure(let error) = android {
+        self.device = self.devices.contains(previous) ? previous : (ready.first ?? list.first ?? direct)
+        if self.iosDevices[self.device] != nil {
+          self.status = "正在发现 iOS 会话，也可输入 HTTP 地址或 Bonjour 服务名"
+        } else if case .failure(let error) = android {
           self.status = error.localizedDescription
         } else if ready.count == 1 || list.contains(previous) || (!list.isEmpty && ready.isEmpty) {
           self.connect(promptForHTTP: false)
@@ -870,6 +898,12 @@ final class Inspector: ObservableObject {
       return
     }
     if let phone = iosDevices[device], !manual.hasPrefix("ws://") {
+      if !manual.isEmpty && !manual.contains("://") && !manual.contains("FlutterLookin • ") {
+        disconnect()
+        status = "正在按名称解析 iOS Bonjour 服务…"
+        iosDiscovery.resolveService(named: manual)
+        return
+      }
       if !manual.isEmpty {
         do {
           connectIOS(IOSSession(url: try ADB.parseAddress(manual), device: phone))
@@ -895,6 +929,12 @@ final class Inspector: ObservableObject {
       return
     }
     let local = device == direct || iosEndpoints[device] != nil || iosDevices[device] != nil
+    // A stale UI selection must never become an ADB serial number.
+    guard local || androidDevices.contains(where: { $0.serial == device }) else {
+      disconnect()
+      status = "所选设备已离线或信息已失效，请刷新设备列表后重新选择"
+      return
+    }
     if local && manual.isEmpty {
       manualURL()
       return
@@ -925,7 +965,9 @@ final class Inspector: ObservableObject {
       DispatchQueue.main.async {
         guard ticket == self.generation else { return }
         do {
-          self.forward = try result.get()
+          let tunnel = try result.get()
+          self.forward = tunnel
+          if id != direct { self.readAndroidAppName(tunnel) }
           self.refresh()
         } catch {
           self.loading = false
@@ -934,6 +976,29 @@ final class Inspector: ObservableObject {
       }
     }
   }
+  private func readAndroidAppName(_ tunnel: Forward) {
+    androidMetadataRequest?.cancel()
+    androidMetadataRequest = Task { @MainActor [weak self] in
+      do {
+        let request = URLRequest(url: tunnel.url.appendingPathComponent("info"),
+          cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+          let info = try JSONSerialization.jsonObject(with: data) as? JSON,
+          info["service"] as? String == "FlutterLookin", info["platform"] as? String == "android",
+          let pid = info["pid"] as? Int, pid > 0 else { return }
+        let supplied = (info["appName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let app: String?
+        if let supplied { app = supplied }
+        else { app = await Task.detached { ADB.applicationName(tunnel.serial, pid: pid) }.value }
+        guard !Task.isCancelled, let self, self.forward === tunnel else { return }
+        self.connectedAndroidAppName = app
+      } catch {
+        // Optional metadata must not prevent snapshot capture or overwrite its status.
+      }
+    }
+  }
+
   private func connectIOS(_ session: IOSSession) {
     disconnect()
     let http = session.url.scheme == "http"
@@ -948,6 +1013,7 @@ final class Inspector: ObservableObject {
         do {
           let tunnel = try result.get()
           self.iosForward = tunnel
+          self.connectedIOSAppName = session.appName
           if http {
             self.forward = try Forward(direct, tunnel.url)
           } else {
@@ -962,10 +1028,16 @@ final class Inspector: ObservableObject {
     }
   }
   func manualURL() {
+    guard device == direct || iosDevices[device] != nil || iosEndpoints[device] != nil
+      || androidDevices.contains(where: { $0.serial == device }) else {
+      disconnect()
+      status = "所选设备已离线或信息已失效，请刷新设备列表后重新选择"
+      return
+    }
     let a = NSAlert()
     a.messageText = "输入 FlutterLookin 会话地址"
     if let phone = iosDevices[device] {
-      a.informativeText = "请在 \(phone.name) 前台打开已启用 FlutterLookin.start 的应用，粘贴日志中的 FlutterLookin • http://127.0.0.1 完整地址。Release 无需 VM 会话。客户端会自动运行 iproxy。已手动转发请选择“本机直连”。"
+      a.informativeText = "请在 \(phone.name) 前台打开已启用 FlutterLookin.start 的应用，粘贴日志中的 FlutterLookin • http://127.0.0.1 完整地址。Release 无需 VM 会话。客户端会自动运行 iproxy。也可输入完整 Bonjour 服务实例名（含 · PID），直接解析 Release HTTP 服务。已手动转发请选择“本机直连”。"
     } else {
       a.informativeText = device == direct || iosEndpoints[device] != nil
         ? "粘贴本机或已转发的 HTTP 或 ws:// 地址。需要自动转发 HTTP 时，请先选择 iPhone 设备。"

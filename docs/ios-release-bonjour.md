@@ -122,9 +122,19 @@ Release 应用必须调用 `FlutterLookin.start(enabled: true, screenshotKey: sc
 
 更新依赖后执行 `flutter pub get` 并完整重新构建 iOS 应用，热重载无法安装新增原生插件。示例已配置这两项。首次使用允许 iPhone 和 Mac 的本地网络权限，拒绝后可在系统设置中重新开启。
 
-iPhone 与 Mac 需要能通过本地网络发现 Bonjour 服务（通常连接同一 Wi-Fi），同时设备需要与 Mac 配对并信任。安装 `brew install libusbmuxd`，通过 USB 连接，或启用 Xcode 的网络设备连接。Mac 客户端刷新设备后会自动发现 HTTP 会话。只有一个 HTTP 会话时自动连接，多个会话时选择目标设备或应用，无需输入地址。
+iPhone 与 Mac 需要能通过本地网络发现 Bonjour 服务（通常连接同一 Wi-Fi），同时设备需要与 Mac 配对并信任。安装 `brew install libusbmuxd`，通过 USB 连接；也可使用已配对且能被系统 `usbmuxd` 列出的网络设备。设备列表直接读取 macOS 自带的 `usbmuxd`，连接流程无需安装 Xcode。Mac 客户端刷新设备后会自动发现 HTTP 会话。只有一个 HTTP 会话时自动连接，多个会话时选择目标设备或应用，无需输入地址。
 
 Release 模式下，库会广播实际 HTTP 端口和随机会话路径。Mac 验证服务身份后通过 `iproxy` 建立转发，HTTP 仍仅监听设备的 `127.0.0.1`。关闭服务时撤销广播，应用重启后广播新地址。Bonjour 广播含会话路径，因此仅在可信的内测网络启用。
 
 仅插 USB 且无可用 Bonjour 网络时，无法依靠此广播自动发现，请使用上述手动 HTTP 链接。无需开放局域网 HTTP 监听端口。服务未启动、权限未允许、设备未配对、或 `iproxy` 未安装时，也无法自动连接。
 
+
+## 自动连接排查
+
+Mac 通过系统 `usbmuxd` 枚举设备，并直接连接手机的 `lockdownd` 读取 `DeviceName`、`ProductType` 和 `ProductVersion`，设备列表显示名称和 iOS 版本，隐藏 `ProductType` 机型标识和 UDID，无需 Xcode、`devicectl` 或 `ideviceinfo`。这些设备信息缓存在本机，读取失败时用于显示；设备是否在线始终由当前连接列表决定。设备信息失效时，客户端要求刷新设备列表，不会将 iOS 标签作为 ADB 序列号。
+
+客户端会保存近期验证成功的 Bonjour 实例名，刷新时同时尝试直接 `DNSServiceResolve`，作为 Browse 未枚举服务时的备用路径。也可选择 iPhone 后在“输入链接”中输入完整 Release 服务实例名（例如 `SawaPlay · 1234`，以实际广播为准）。实例名包含进程号，应用重启后可能改变；旧名称无法发现新进程，需重新获取名称或输入完整 HTTP 地址。
+
+状态栏与系统日志保留 Bonjour 浏览、解析、端口转发和服务验证阶段的错误。广播存在不代表 HTTP 仍可访问；若验证提示端口不可达，请确认手机应用仍在前台且 HTTP 服务正常运行，再刷新连接。仅凭广播和连接被拒绝无法确定移动端服务生命周期的具体故障原因。
+
+自动发现并验证成功的会话会在设备列表显示 Bonjour 广播中的 App 名称；只有一个会话的手机条目也会显示该名称。未经过 Bonjour 发现的手动 HTTP 连接暂不提供 App 名称。
